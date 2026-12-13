@@ -1,0 +1,17 @@
+{
+ "kit": "tools",
+ "files": {
+  "week_backup.py": "08384b4baafe",
+  "angel_pre.py": "c6c14e04c68e",
+  "dual_test.py": "45e206341c2b"
+ },
+ "parts": 5,
+ "xz": 11720,
+ "all_md5": "5b85a1e7",
+ "md5_1": "0c648f7e",
+ "md5_2": "e017c165",
+ "md5_3": "11c7f6ca",
+ "md5_4": "57c6293f",
+ "md5_5": "87ccc4f1",
+ "run_bytes": 3662
+}

@@ -1,0 +1,18 @@
+# BLOCK 5 of 6 - tools data
+mkdir -p /root/sai/up/tools && cat > /root/sai/up/tools/p05.b64 <<'TLEOF'
+KmCcBYYYtIAHEpQTdWDEQxGZZDuSOa99MtGA8au+r5G5gbcif4sXF265Pl0w2H/d0cLAGMcfHUSw
+H3e7Zyw6U+DjDCFEJYX7sabpERIV4vnHWNvbtO3+kDlEpzuH8okBfGgv80M7LnI2ZaB82f8V/YeL
+iT8aivHbRDr7icPeoKs0anR0iudE+zUD3ao8hkK+kTc8yw5Tiz4aN6dgDPhvawFQjc5WgA1pPTpg
+vW19IsA2qdObqvhJlLbMpl/SIeyt7vbmVhZF58RIZuHjyNl1zBFx80nSoAh8a6J3JL1vOZyF8ykF
+ZHxyTjRAdI6gRr1n4fcUZ3LWtZfn3vD7dKoe8nFMKwxkSzdtm29x4N3IgqDfmZBmpedH0jP8HbIh
+W3Sz4dcwqJuQjHbpa4BiT9cxv7gCiVuH1reqdDrgKe0Dd886t5WPC8hLdvIeC/MlCke7O86BJNN+
+WUmq8XdMKxHnzm6j248sSZ8zKSMj1YDasOMIIdXyduJFVnnv62EawXI+A65Wiw+ht9WbK0TXzSKA
+NV3BSmO5WT2WLJxyUVXizUiVpCnz9wLQmCdAnV/F7uYNrbRU3RrcS9Ep9YZfFlMSU+z1SGey3BUX
+yUE5gqzuPWwQGpRizIdSfglj/6J/rBHsxAPrLjH+E36nRQYpMGoNwhh+iLafuOImDZo++CnpLVAT
+YyXn3D0fX0FmnR5ZEpf1WWgwsI6Ryh5DU+mjDIQnoREVjLI0e4FA2b0Tpjnkp4moXMb5/DgStLqz
+vJ609IH2F2zm5eM5Pw8LGHnecblnAngbVVPOcgzAg23/uj6YpU3mdV2F9ZXs3J172/hgjDRR3NC5
+Jnyoqv2RxNO/eA3FNN8h4tBsQrdWkk+e2F5wyvIHGSEwlctnw6WFl2F6dsw30AWt3EpPnwneBinP
++Scrdc8I9zoOvfYUKld9mDIXIMGefQ9VbpwrwHycYeXwOQhW/q73LH6pe8CdjzXCySy1DMWvQs4A
+AAAAw6wjaTgHEVgAAaFbyakCAK1NDLGxxGf7AgAAAAAEWVo=
+TLEOF
+echo "BLOCK 5 SAVED $(md5sum < /root/sai/up/tools/p05.b64 | cut -c1-8)"
