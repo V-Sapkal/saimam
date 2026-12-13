@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""live_trader.py v5.9 - REAL MONEY: MONEY MODE (v5.7: the money AI's shorts, Rs1.3 lakh a trade) or STEADY (the 2 best
+"""live_trader.py v6.0 - REAL MONEY: MONEY MODE (v5.7: the money AI's shorts, Rs1.3 lakh a trade) or STEADY (the 2 best
 shorts + the best buy in the pre-open auction, day lock), else the main bot's 9:20 pick; real Angel One orders
 v5.1 (2026-11-15): short, plain Telegram messages (user: "loss -800, profit 600, buy SBI at 500 sold at 600 - not long
 text"); the full text still goes to the log. Telegram /stop is the kill switch (as before), /resume allows trading.
@@ -74,6 +74,25 @@ Rs8.5 lakh (bad 10%: Rs4.1 lakh), 24 months Rs44 lakh; other stocks only: Rs6.9 
 brake, 4.5x and lending Shield's idle money were all worse. 'python3 live_trader.py money pots on | off | split 50 |
 reset'. PRACTICE MONEY (user 09:11: "first you gonna test it without money"): a money-mode dry run on an empty account
 (under Rs1,000) is sized from money_dry_cash (Rs30,000) and goes on past the drawdown guard - no order is ever placed.
+v6.0 SAFE START (2026-12-13, the outside review's agreed list; user: "do 1 and 2 in this build"): 'setup60' sets money mode
+to SHIELD 3 ONLY (money_pots_split 0) at 1x (money_pots_lev 1: Rs30k -> 2 sells of Rs15k; 'money lev 1.5 | 2' only once the
+practice fills match the test), legs of at least money_min_leg (Rs10,000; else 1 leg). The DAY STOP: once the day's money
+(closed legs + open legs at the last price less closing costs) is down money_daystop_pct = 4% of the morning's money (2
+checks in a row, every 3 s), every leg is closed. BOTH EXIT ORDERS at the exchange ("money_dual": "on"): from 9:15 the target
+order rests beside the stop-loss order (no time without a stop); the first to fill wins and the other is cancelled at the
+next check (3 s); both filled in a fast market -> the extra shares are closed at once; a target order Angel One refuses ->
+the stop stays and the bot closes at the target itself; an unreadable order list -> the trade book counts the fills (no more
+'closed outside' at Rs0), asked again for up to 10 minutes. The brake's loss limit is 15% and the REVIEW lines
+(money_review): the real trades averaging under -0.65% over the last 15, -0.34% over 30 or -0.05% over 60 -> practice +
+alert. NSE WATCH LIST ("money_watch"): a pick on NSE's GSM / long or short-term ASM / ESM / insolvency list (the day's
+REG_IND file, downloaded before 9:06, else the newest within 7 days) is passed over. SPECIAL SESSIONS ("money_special"): no
+trade on the first trading day after a special session (Muhurat, a weekend session: Kite's NIFTY 50 5-minute candles of the
+last 10 days + the known dates + money_special_days). PRACTICE: a dry run follows each would-be trade to its exit on live
+prices (in at the 9:15 open, stop 5% / target 3%, the day stop, out at 14:00) and every signal goes to
+data/live/money_track.csv (9:06 price, forecast, limit, 9:15 open, filled or not, exit reason / price / time; real money:
+the fill vs the open, refusals, the stop fill vs the trigger). MORNING CHECKS (cron 8:30 / 8:50 / 9:00): a Telegram alert
+while Kite is not logged in, and at 9:00 'no trade today' with the reason (no Kite login, the paper bot's data not ready, a
+skip day).
 v5 = v4 + STEADY (the user's choice after DAILY LAB, 2026-11-08; on paper since 9 Nov: open_paper v1.4 steady.csv):
 at 9:06 the 9:15 paper bot's 9:06 picks - the AI's 2 best shorts (S7) and its best buy (S4) - go in as LIMIT orders in
 the pre-open, sharing all the money x 5 (the first Steady day 1x: steady_proof_days); a short fills at the 9:15 open if
@@ -133,12 +152,24 @@ target / 15:10 / kill switch -> buy back -> flat check. Telegram at every step.
     python3 live_trader.py money pots on | off    v5.9: two pots - Max+ and Shield 3 - each growing on its own at 4.75x
     python3 live_trader.py money pots split 50    v5.9: Max+'s % of the money (the pots start again from it)
     python3 live_trader.py money pots reset       v5.9: the pots start again from the split
+    python3 live_trader.py setup60                v6.0: the agreed settings (Shield 3 only, 1x, day stop 4%, both exit
+                                                  orders, brake 15% + review lines, watch list, special days); money mode
+                                                  itself (off / dry / on) is not changed
+    python3 live_trader.py morning                v6.0: cron 8:30 / 8:50 / 9:00 - Kite alerts, 'no trade today' + why
+    python3 live_trader.py money lev 1            v6.0: each pot's money x this (start 1; more only once practice matches)
+    python3 live_trader.py money daystop 4 | off  v6.0: close every leg once the day is down 4% of the morning's money
+    python3 live_trader.py money dual on | off    v6.0: stop + target both at the exchange (off = the v5.9 swap at +1%)
+    python3 live_trader.py money watch on | off   v6.0: pass over stocks on NSE's watch lists (GSM / ASM / ESM / IRP)
+    python3 live_trader.py money special on | off | add 2027-11-07 | list   v6.0: the special-session skip
+    python3 live_trader.py money minleg 10000     v6.0: the smallest leg in rupees (a smaller pot trades 1 leg)
+    python3 live_trader.py money review on | off  v6.0: the review lines (-0.65% / 15, -0.34% / 30, -0.05% / 60 trades)
+    python3 live_trader.py money track            v6.0: the practice and real signals so far (read-only)
 """
 import os, sys, json, math, time, csv, fcntl, re, hashlib, gzip
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-VERSION = "v5.9"
+VERSION = "v6.0"
 SAI = os.environ.get("SAI", "/root/sai")
 sys.path.insert(0, SAI)
 IST = ZoneInfo("Asia/Kolkata")
@@ -164,8 +195,10 @@ DEF = {"enabled": True, "capital": "all", "leverage": 5.0, "red_leverage": 2.0, 
        "money_big_k": [20, 30, 40], "money_big_at": [2500000.0, 3500000.0],
        "money_sai60": 30000.0, "money_sai60_minpred": 0.0, "money_pots": "off", "money_pots_split": 50.0,
        "money_pots_lev": 4.75, "money_shield_nifty": 0.302, "money_shield_mktgap": 0.381, "money_shield_cpos": 0.69,
-       "money_shield_minpred": 0.1, "money_maxp_minpred": -0.1, "money_pots_warn_loss_pct": 30.0,
-       "money_dry_cash": 30000.0}
+       "money_shield_minpred": 0.1, "money_maxp_minpred": -0.1, "money_pots_warn_loss_pct": 15.0,
+       "money_dry_cash": 30000.0, "money_min_leg": 10000.0, "money_daystop_pct": 4.0, "money_dual": "on",
+       "money_watch": "on", "money_special": "on", "money_special_days": [], "money_review": "on",
+       "money_review_lines": [[15, -0.65], [30, -0.34], [60, -0.05]]}
 ENTRY_UNDER, EXIT_OVER, STOP_ROOM = 0.003, 0.003, 0.01     # entry limit under the bid, buy-back over the ask, stop limit
 FILL_WAIT, POLL, POS_EVERY, TRIG_WAIT = 15, 3, 30, 15      # seconds
 CIRCUIT_EXTRA = 0.5                                        # the upper circuit must be >= stop_pct + 0.5% away
@@ -1273,11 +1306,13 @@ def ready_text(ds, c, cash, kok, pm=("off", ""), sm=("off", ""), mm=("off", ""))
         L.append(f"cheap stocks (v5.6): Steady picks under Rs{float(c.get('steady_min_price') or 0):g} at 9:06 are passed "
                  f"over, the next pick instead")
     if mm[0] != "off":                                   # v5.7
+        sp_, tp_ = float(c.get("money_stop_pct") or 5), float(c.get("money_target_pct") or 3)
         L.append(("MONEY MODE ON (real money)" if mm[0] == "real" else "money mode: dry run, no order") + " - " +
-                 mn_plan(c, cash, mm) + f"; stop {float(c.get('money_stop_pct') or 5):g}% at the exchange, at "
-                 f"{float(c.get('money_swap_pct') or 1):g}% profit swapped for a target order at "
-                 f"{float(c.get('money_target_pct') or 3):g}%, out by {'%d:%02d' % tuple(mn_exit_at(c))}; no Steady, no "
-                 f"9:20 trade - {mm[1]}")
+                 mn_plan(c, cash, mm) + (f"; stop {sp_:g}% and target {tp_:g}% both at the exchange" if mn_dual(c) else
+                                         f"; stop {sp_:g}% at the exchange, at {float(c.get('money_swap_pct') or 1):g}% "
+                                         f"profit swapped for a target order at {tp_:g}%") +
+                 (f", day stop {mn_daystop(c):g}%" if mn_daystop(c) > 0 else "") +
+                 f", out by {'%d:%02d' % tuple(mn_exit_at(c))}; no Steady, no 9:20 trade - {mm[1]}")
     if t920_off(c):
         L.append("9:20 TRADE OFF - only Steady trades real money ('python3 live_trader.py t920 on' switches it back on)")
     return "\n".join(L)
@@ -1298,6 +1333,8 @@ def ready_short(ds, c, cash, kok, pm=("off", ""), sm=("off", ""), mm=("off", "")
                                                     else "before 9:18"))
     if mm[0] != "off":                                   # v5.7: money mode replaces Steady and the 9:20 trade
         L.append(mn_plan(c, cash, mm))
+        L.append(("Stop + target both at the exchange" if mn_dual(c) else "Stop at the exchange, swapped at +1%") +
+                 (f", day stop {mn_daystop(c):g}%" if mn_daystop(c) > 0 else ""))     # v6.0
         L.append("Steady and the 9:20 trade: off (money mode)")
         return "\n".join(L)
     if sm[0] == "real":
@@ -1844,7 +1881,9 @@ def live_day(watchdog):
         return None if watchdog else log(f"{ds}: weekend or NSE holiday - nothing to do")
     S, c = sload(ds), cfg()
     sresume = steady_open(ds)                            # v5: a Steady leg may be open
-    resume = S.get("phase") in OPENING or S.get("phase") == "pre-unsure" or sresume
+    presume = None if sresume else mn_prac_open(ds)      # v6.0: a practice run that was following its legs
+    prac = presume is not None and not (S.get("phase") in OPENING or S.get("phase") == "pre-unsure")
+    resume = S.get("phase") in OPENING or S.get("phase") == "pre-unsure" or sresume or prac
     if watchdog and not resume:
         return
     log(f"===== LIVE TRADER {VERSION} {ds} (REAL MONEY: " +
@@ -1871,6 +1910,8 @@ def live_day(watchdog):
             log(f"  Angel One not ready ({str(e)[:80]}) - trying again in 60 s")
             nap(60)
     if B is None:
+        if prac:                                         # v6.0: only practice legs - no alarm, the watchdog tries again
+            return log(f"{ds}: Angel One not reachable ({str(err)[:100]}) - the practice legs are followed again later")
         return say(f"LIVE {ds}: Angel One not reachable ({str(err)[:100]}) - no real trade" +
                    (" - YOUR OPEN TRADE KEEPS ITS STOP ORDER AT THE EXCHANGE; check the app" if resume else ""))
     inst = instruments()
@@ -1878,6 +1919,9 @@ def live_day(watchdog):
     if resume:
         if sresume:
             return steady_resume(B, ds, open_state(ds) or st_load(ds), inst, kite)
+        if prac:                                         # v6.0: the practice legs, followed again after a restart
+            log(f"MONEY PRACTICE {ds}: following the practice legs again after a restart")
+            return mn_prac_watch(B, ds, presume, kite)
         return resume_trade(B, ds, S, row, inst, kite)
     log(f"Angel One OK, cash Rs{cash:,.0f} | {len(inst):,} instruments")
     g = dd_gate(c, cash)
@@ -1900,13 +1944,21 @@ def live_day(watchdog):
     except Exception as e:
         pm = ("off", f"error {type(e).__name__}")
     kok = kite_ok(kite)
-    say(ready_text(ds, c, cash, kok, pm, sm, mm), short=lambda: ready_short(ds, c, cash, kok, pm, sm, mm))
+    if mm[0] != "off" and "final" in morning_sent(ds):  # v6.0: the 9:00 message already said 'no trade today'
+        log(ready_text(ds, c, cash, kok, pm, sm, mm))
+        log("  (the 9:00 check already sent 'no trade today' - no ready message on Telegram)")
+    else:
+        say(ready_text(ds, c, cash, kok, pm, sm, mm), short=lambda: ready_short(ds, c, cash, kok, pm, sm, mm))
     if mm[0] != "off":                                   # v5.7: money mode only - no Steady, no old pre-open, no 9:20
         try:
             money_run(B, ds, c, cash, inst, kite, mm)
         except Exception as e:
             if steady_open(ds):
                 raise                            # an order may be out: the crash handler + watchdog take over
+            if mn_prac_open(ds) is not None:     # v6.0: practice legs are being followed - the watchdog goes on
+                return say(f"MONEY PRACTICE {ds}: the practice run stopped on an error ({type(e).__name__}: "
+                           f"{str(e)[:120]}) - the 5-minute watchdog follows the practice legs again",
+                           short=f"{EM['prac']} Practice stopped on an error - picked up again within 5 minutes")
             say(f"LIVE {ds}: the money part stopped on an error before any order ({type(e).__name__}: {str(e)[:120]}) - "
                 f"no trade today")
         return None
@@ -2320,12 +2372,14 @@ def st_leg_done(B, ds, S, x, reason, avg_out, n_out):
     q0, a_in, side = int(x.get("qty0") or x.get("qty") or n_all), float(x.get("entry_avg") or 0), x["side"]
     gross = (a_out - a_in) * n_all * side
     ch = charges(n_all * a_out, q0 * a_in) if side < 0 else charges(q0 * a_in, n_all * a_out)
-    x.update(phase="closed", exit_reason=reason, exit_avg=a_out, net=gross - ch)
+    ex = float(x.get("extra_net") or 0.0)                 # v6.0: both exit orders filled - the extra shares' result
+    x.update(phase="closed", exit_reason=reason, exit_avg=a_out, net=gross - ch + ex, t_out=f"{now():%H:%M:%S}")
     st_save(ds, S)
     sj_save(dict(leg_row(ds, S, x), status="DONE", exit_reason=reason, exit_avg=f"{a_out:.2f}", gross_rs=f"{gross:.0f}",
-                 charges_rs=f"{ch:.0f}", net_rs=f"{gross - ch:.0f}"))
+                 charges_rs=f"{ch:.0f}", net_rs=f"{gross - ch + ex:.0f}"))
     say(f"LIVE {lbl(S)} {x['sym']}: closed ({reason}) - {SIDE_TXT[side]} {q0} in at {a_in:.2f}, out at {a_out:.2f} -> "
-        f"Rs{gross - ch:+,.0f} after charges", short=lambda: trade_line(x["sym"], side, a_in, a_out, gross - ch, reason))
+        f"Rs{gross - ch + ex:+,.0f} after charges",
+        short=lambda: trade_line(x["sym"], side, a_in, a_out, gross - ch + ex, reason))
     bad = sweep(B, x["sym"])
     try:
         net = pos_of(B, x["sym"])[0]
@@ -2338,18 +2392,26 @@ def st_leg_done(B, ds, S, x, reason, avg_out, n_out):
             if y) + " - CHECK THE ANGEL ONE APP NOW")
 
 
-def st_outside(B, ds, S, x):
-    """the leg's position was closed outside the bot (the app, Angel One's square-off)"""
-    if x.get("tg_oid"):                                     # v5.7: money mode's target order filled meanwhile?
-        o = B.kill(x["tg_oid"], "NORMAL")
-        if B.st(o) == "complete":
-            n, avg = filled(o)
-            return st_leg_done(B, ds, S, x, "target", avg, n)
-    if x.get("sl_oid"):
-        o = B.kill(x["sl_oid"], "STOPLOSS")
-        if B.st(o) == "complete":
-            n, avg = filled(o)
-            return st_leg_done(B, ds, S, x, "stop-loss order filled", avg, n)
+def st_outside(B, ds, S, x, inst=None):
+    """the leg's position was closed outside the bot (the app, Angel One's square-off). v6.0: or by its own exit order
+    that the order list did not show - its exit orders are cancelled and their fills counted (the trade book when the
+    order list cannot be read); neither readable -> asked again for up to 10 minutes before 'closed outside' (V30)"""
+    if x.get("tg_oid") or x.get("sl_oid"):
+        r = mn_exits_fills(B, ds, S, x, inst or {}, None, exits_kill(B, x), "closed outside the bot")
+        if r == "done":
+            return None
+        if r == "unknown":
+            t0 = x.get("outside_t")
+            if not t0:
+                x["outside_t"] = t0 = now().isoformat()
+                st_save(ds, S)
+            if (now() - datetime.fromisoformat(t0)).total_seconds() < 600:
+                return log(f"  {x['sym']}: no position, and neither Angel One's order list nor its trade book can be "
+                           f"read - asked again (not 'closed outside' yet)")
+            say(f"LIVE ALERT {x['sym']}: no position for 10 minutes and Angel One's order list and trade book cannot be "
+                f"read - counted as closed outside the bot; CHECK THE ANGEL ONE APP")
+        elif int(x.get("out_n") or 0) > 0:                # part by its own exit orders, the rest closed outside
+            return st_leg_done(B, ds, S, x, "closed outside the bot", 0.0, 0)
     sweep(B, x["sym"])
     x.update(phase="closed", exit_reason="closed outside the bot", net=0.0)
     st_save(ds, S)
@@ -2375,6 +2437,26 @@ def st_keep_open(B, ds, S, x, inst, rest, got_n, got_v, why):
 
 def st_exit_leg(B, ds, S, x, inst, kite, why):
     sym, tok, side, qty = x["sym"], x["tok"], x["side"], int(x["qty"])
+    if x.get("tg_oid") and x.get("sl_oid"):                 # v6.0 dual: both exit orders out first, their fills counted
+        r = mn_exits_fills(B, ds, S, x, inst, kite, exits_kill(B, x), why)
+        if r == "done":
+            return None
+        if r == "unknown":
+            return log(f"  {sym}: the exit orders' state cannot be read now - '{why}' is tried again at the next check")
+        qty = int(x["qty"])
+        try:
+            h = held(B, x)[0]
+        except Exception:
+            h = qty
+        left = max(0, min(qty, h))
+        if left == 0:
+            if int(x.get("out_n") or 0) > 0:
+                return st_leg_done(B, ds, S, x, why, 0.0, 0)
+            return st_outside(B, ds, S, x, inst)
+        n, avg = close_out(B, sym, tok, side, left, tick_of(inst, sym, float(x["entry_avg"])), kite, why)
+        if left - n > 0:
+            return st_keep_open(B, ds, S, x, inst, left - n, n, n * avg, why)
+        return st_leg_done(B, ds, S, x, why, avg, n)
     if x.get("tg_oid"):                                     # v5.7: money mode's resting target order is the exit order
         o = B.kill(x["tg_oid"], "NORMAL")
         if B.st(o) == "complete":
@@ -2560,7 +2642,7 @@ def st_book(S, px):
             tot -= EST_SLIP * int(x.get("qty0") or x.get("qty") or 0) * float(x["entry_avg"])
         if x.get("phase") == "closed":
             tot += float(x.get("net") or 0)
-        elif x.get("phase") in ("entered", "protected"):
+        elif x.get("phase") in ("entered", "protected", "target"):      # v6.0: money mode's target phase too
             p, q, a = px.get(x["sym"]) or 0.0, int(x.get("qty") or 0), float(x.get("entry_avg") or 0)
             if p <= 0:
                 return None
@@ -3260,6 +3342,9 @@ def steady_close(B, ds, S, inst):
             continue
         if x.get("phase") in ("ordering", "unsure") and x.get("oid"):
             B.kill(x["oid"], x.get("variety") or "NORMAL")
+        if x.get("tg_oid") and x.get("sl_oid"):           # v6.0 dual: both exit orders out, their fills counted
+            if mn_exits_fills(B, ds, S, x, inst, None, exits_kill(B, x), "15:12 safety close") == "done":
+                continue
         if x.get("tg_oid"):                               # v5.7: money mode's target order
             o = B.kill(x["tg_oid"], "NORMAL")
             n0, a0 = filled(o)
@@ -3561,11 +3646,12 @@ def pot_plan(c, part, cap, proof):
     P = dict(part=part, cap=cap, k=0, E=0.0, minpred=mp, risk=False, big=False, cushion=False)
     if cap < 2000:
         return P
+    ml = mn_min_leg(c)                                    # v6.0: legs of at least money_min_leg (else 1 leg; none below)
     if proof:
-        return dict(P, k=2, E=cap)
+        return dict(P, k=2 if cap >= 2 * ml else 1 if cap >= ml else 0, E=cap)
     E = cap * pots_lev(c)
     if E < 2 * size:
-        return dict(P, k=2, E=E)
+        return dict(P, k=2 if E >= 2 * ml else 1 if E >= ml else 0, E=E)
     if E < top * size:
         return dict(P, k=int(E // size), E=E, risk=True)
     try:
@@ -3627,15 +3713,18 @@ def pots_size(c, parts, ok, mp):
         x["part"] = max(x["pots"], key=lambda p: x["pots"][p]) if x["pots"] else "maxp"
 
 
-def pots_plan_txt(c, cash, tw):
-    """v5.9 pots: the 9:01 line's plan - each pot's money and legs (Shield 3 checks the market at 9:06)"""
-    pr = n_money() < int(c.get("money_proof_trades") or 0)
+def pots_plan_txt(c, cash, tw, real=True):
+    """v5.9 pots: the 9:01 line's plan - each pot's money and legs (Shield 3 checks the market at 9:06); v6.0: an empty
+    Max+ pot with the split at 0 is left out (Shield 3 only), and a dry run sizes as the plan (no proof trades)"""
+    pr = real and n_money() < int(c.get("money_proof_trades") or 0)
     PV, txt = pots_now(c, base_money(c, cash)), []
     for part in ("maxp", "shield"):
+        if part == "maxp" and PV[part] <= 0 and pots_split(c) <= 0:
+            continue
         P = pot_plan(c, part, PV[part], pr)
         t = f"{PART_TXT[part]} pot {inr(PV[part])}: "
         if P["k"] <= 0:
-            t += "no trade (under Rs2,000)"
+            t += "no trade (under Rs2,000)" if PV[part] < 2000 else "no trade (under the smallest leg)"
         elif part == "shield" and tw:
             t += "no trade today (turn of the month)"
         else:
@@ -3768,7 +3857,7 @@ def money_picks(ds, c):
         if not isinstance(x, dict) or not x.get("sym"):
             continue
         out.append(dict(sym=str(x["sym"]), side=-1, px=fnum(x.get("px906")) or 0.0, gap=fnum(x.get("gap906")) or 0.0,
-                        uc=0.0, lc=0.0, risk=fnum(x.get("risk")), pred=fnum(x.get("pred"))))
+                        uc=0.0, lc=0.0, risk=fnum(x.get("risk")), pred=fnum(x.get("pred")), rank=x.get("rank")))
     return out
 
 
@@ -3784,7 +3873,7 @@ def mn_plan(c, cash, mm):
         cash = mn_practice(c, cash, mm[0])
         head += f", practice money {inr(cash)}"
     if mn_pots(c):                                       # v5.9 pots
-        return head + " - " + pots_plan_txt(c, cash, tw)
+        return head + " - " + pots_plan_txt(c, cash, tw, mm[0] == "real")
     parts = mn_parts(c, base_money(c, cash), tw)         # v5.8 split
     if not parts:
         return head + (f" - no trade today: turn of the month ({tw})" if tw else " - no money for a trade")
@@ -3813,6 +3902,14 @@ def mn_warn(ds, acct=None):
     if n <= 0 or str(c.get("money", "off")).strip().lower() not in ("on", "real"):
         return False
     T = mn_trades()[int(c.get("money_on_n") or 0):]
+    rv = mn_review(c, T)                                 # v6.0: the review lines (15 / 30 / 60 real trades)
+    if rv:
+        cfg_set(money="dry")
+        say(f"LIVE ALERT {ds}: MONEY REVIEW - {rv} - money mode is back to a DRY RUN (practice), no real orders from the "
+            f"next trading day. Check it with me; 'python3 live_trader.py money on' trades real money again.",
+            short=lambda: f"{EM['stop']} Money REVIEW: {rv}.\nReal trading paused (practice only from tomorrow). Send me "
+                          f"this message.")
+        return True
     if len(T) < n:
         return False
     days = int(float(c.get("money_warn_days") or 0))
@@ -3992,7 +4089,21 @@ def mn_after_settle(B, ds, S, inst, kite):
         if x.get("phase") == "entered" and not x.get("sl_oid"):
             sweep(B, x["sym"])                            # never two stop orders (a stop sent just before a crash)
             st_protect(B, ds, S, x, inst, kite, int(x["qty"]), float(x["entry_avg"]))
+    if S.get("dual"):                                     # v6.0: each target order beside its stop (all stops first)
+        for x in S["legs"]:
+            if x.get("phase") == "protected" and x.get("sl_oid") and not x.get("tg_oid") and not x.get("tg_bot"):
+                try:
+                    mn_add_target(B, ds, S, x, inst, kite)
+                except Exception as e:
+                    log(f"  {x['sym']}: the target order was not placed ({type(e).__name__}: {str(e)[:80]}) - tried "
+                        f"again in the watch")
     got = [x for x in S["legs"] if x.get("entry_avg")]
+    try:                                                  # v6.0: each fill vs the 9:15 open (the signal log)
+        QO = aquote_many(B, [x["tok"] for x in got]) if got else {}
+        for x in got:
+            x["open915"] = (QO.get(str(x["tok"])) or {}).get("open") or 0.0
+    except Exception:
+        pass
     S["phase"] = "open"
     st_save(ds, S)
     live_legs = [x for x in S["legs"] if x.get("phase") in ("entered", "protected")]
@@ -4002,17 +4113,23 @@ def mn_after_settle(B, ds, S, inst, kite):
     if got:
         say(f"LIVE MONEY {ds}: " + "; ".join(
             f"{SIDE_TXT[x['side']]} {x['qty']} {x['sym']} at {float(x['entry_avg']):.2f} - stop-loss order "
-            + (f"{float(x['sl_trigger']):.2f}" if x.get("sl_trigger") else "none") + f", target {float(x['target']):.2f}"
+            + (f"{float(x['sl_trigger']):.2f}" if x.get("sl_trigger") else "none") +
+            f", target {float(x.get('tg_px') or x['target']):.2f}"
             for x in live_legs) + (f" | not filled: {', '.join(x['sym'] for x in nof)}" if nof else "") +
             (f" | NOT CONFIRMED: {', '.join(x['sym'] for x in uns)}" if uns else "") +
-            f" | stop {float(S.get('sp') or 5):g}% at the exchange; at {float(S.get('swap_pct') or 1):g}% profit it is "
-            f"swapped for a target order at {float(S.get('tp') or 3):g}% (and back when the price returns to the entry); "
-            f"out by {eh}:{em:02d}",
+            (f" | stop {float(S.get('sp') or 5):g}% and target {float(S.get('tp') or 3):g}% both at the exchange (the "
+             f"first to fill cancels the other)" if S.get("dual") else
+             f" | stop {float(S.get('sp') or 5):g}% at the exchange; at {float(S.get('swap_pct') or 1):g}% profit it is "
+             f"swapped for a target order at {float(S.get('tp') or 3):g}% (and back when the price returns to the entry)")
+            + (f"; day stop -{float(S.get('daystop_pct') or 0):g}% (Rs{float(S.get('daystop_rs') or 0):,.0f})"
+               if float(S.get("daystop_rs") or 0) > 0 else "") + f"; out by {eh}:{em:02d}",
             short=lambda: "\n".join(["Money trades open:"] + [
                 f"{'SOLD' if x['side'] < 0 else 'BOUGHT'} {x['sym']} - {x['qty']} at {float(x['entry_avg']):.2f} (stop-loss "
-                + (f"{float(x['sl_trigger']):.2f}" if x.get("sl_trigger") else "NONE") + f", target {float(x['target']):.2f})"
+                + (f"{float(x['sl_trigger']):.2f}" if x.get("sl_trigger") else "NONE") +
+                f", target {float(x.get('tg_px') or x['target']):.2f})"
                 + part_tag(S, x) for x in live_legs] + [f"{EM['no']} {x['sym']} not filled" for x in nof] +
                 [f"{EM['warn']} {x['sym']} not confirmed - check the Angel One app" for x in uns] +
+                (["Stop-loss and target both wait at the exchange"] if S.get("dual") else []) +
                 [f"Out by {eh}:{em:02d}"]))
         mn_watch(B, ds, S, inst, kite)
         return "traded"
@@ -4039,7 +4156,9 @@ def mn_end(B, ds, S):
     st_save(ds, S)
     slog(dict(_kind="money", date=ds, mode="real", legs=" ".join(f"{SIDE_TXT[x['side']]}:{x['sym']}:{x.get('phase')}"
                                                                 for x in legs), filled=len(traded), net_rs=f"{net:.0f}",
-              notes=S.get("note", "")))
+              notes=(S.get("note", "") + (f" day stop {S['daystop_hit']}" if S.get("daystop_hit") else "")).strip()))
+    track_save(ds, "real", [track_row(ds, S, x, "real") for x in legs] + [skip_row(ds, "real", t) for t in
+                                                                           S.get("skipped") or []])   # v6.0
     pp = {}                                              # v5.8 split: each part's money today
     for x in traded:
         pp[x.get("part") or "safe"] = pp.get(x.get("part") or "safe", 0.0) + float(x.get("net") or 0)
@@ -4050,15 +4169,19 @@ def mn_end(B, ds, S):
             got, new = pots_settle(ds, S, traded)
             ptxt = (f"Max+ {inr(got['maxp'], sign=True)}, Shield 3 {inr(got['shield'], sign=True)} - pots now Max+ "
                     f"{inr(new['maxp'])}, Shield 3 {inr(new['shield'])}")
+            if new["maxp"] <= 0 and got["maxp"] == 0:     # v6.0: Shield 3 only
+                ptxt = f"the Shield 3 pot now {inr(new['shield'])}"
         except Exception as e:
             ptxt = ""
             log(f"  (the pots were not updated: {type(e).__name__}: {str(e)[:80]})")
     if traded:
         say(f"LIVE MONEY {ds}: day done - Rs{net:+,.0f} after charges (" + ", ".join(
             f"{x['sym']} Rs{float(x.get('net') or 0):+,.0f}" + part_tag(S, x) for x in traded) + ")"
-            + (f" | {ptxt}" if ptxt else "") + f" | all money trades so far Rs{money_net():+,.0f} ({n_money()} trades)",
+            + (f" | {ptxt}" if ptxt else "") + (f" | DAY STOP at {S['daystop_hit']}" if S.get("daystop_hit") else "")
+            + f" | all money trades so far Rs{money_net():+,.0f} ({n_money()} trades)",
             short=lambda: f"{EM['sum']} Money today: {pnl(net)}" + (f" ({ptxt})" if ptxt else "") + "\n" + " | ".join(
                 f"{x['sym']} {inr(float(x.get('net') or 0), sign=True)}" for x in traded) +
+            (f"\nDay loss limit hit at {S['daystop_hit']}" if S.get("daystop_hit") else "") +
             f"\nAll money trades so far: {inr(money_net(), sign=True)}")
     try:
         mn_warn(ds, float(S.get("account") or 0.0) or None)
@@ -4084,20 +4207,29 @@ def money_run(B, ds, c, cash, inst, kite, mm):
                                             (f", practice money Rs{pcash:,.0f})" if pcash else ")"))
     rec = dict(date=ds, mode=mode, _kind="money")
 
-    def none(note):
+    def none(note, key=None):
         rec["notes"] = note
         slog(rec)
+        if key and key in morning_sent(ds):              # v6.0: the 9:00 message already said there is no trade today
+            log(f"{head}: {note} (the 9:00 message already said there is no trade today)")
+            return ""
         say(f"{head}: {note}",
             short=lambda: (lambda t: f"Money: no trade today - {t}" if real else
                            f"{EM['prac']} Money practice: no trade today - {t}")(
-                "no picks at 9:06 (was Kite logged in before 9:05?)" if note.startswith("no 9:06 picks") else note))
+                note.replace("no 9:06 picks by 9:06:40 - ", "no picks at 9:06: ")))
         return ""
 
     tw = tom_day(ds) if mn_tom(c) else ""                 # v5.8 Safe TOM: the turn-of-the-month days
     if tw and mn_sai60(c) <= 0 and not mn_pots(c):        # v5.8 split: else only the Sai 60 part trades (v5.9: Max+)
-        return none(f"turn of the month ({tw}) - money mode does not trade on these days")
+        return none(f"turn of the month ({tw}) - money mode does not trade on these days", key="final")
+    if tw and mn_pots(c) and pots_now(c, base_money(c, cash))["maxp"] <= 0:     # v6.0: Shield 3 only
+        return none(f"turn of the month ({tw}) - Shield 3 does not trade on these days", key="final")
+    sk = special_skip(c, ds, get_kite() or kite)          # v6.0: the first trading day after a special session
+    if sk:
+        return none(sk, key="final")
     if now() > at(*PICK_BY):
         return none(f"ready only at {now():%H:%M:%S} - too late for the pre-open")
+    WL = watch_list(ds)[0] if on_off(c, "money_watch") else {}       # v6.0: NSE's watch lists (passed over)
     if not wait_until(at(9, 6, 0)):
         return ""
     while True:
@@ -4108,16 +4240,18 @@ def money_run(B, ds, c, cash, inst, kite, mm):
     if killed():
         return ""
     if legs is None:
-        return none("no 9:06 picks by 9:06:40 (Kite logged in after 9:05? money_paper.py not ready?)")
+        why_np, kk = no_picks_why(ds, kite)              # v6.0: the real reason
+        return none(f"no 9:06 picks by 9:06:40 - {why_np}", key=kk)
     if not legs:
-        return none("no stock to trade at 9:06" + (f" ({mn_note(ds)})" if mn_note(ds) else ""))
+        why_np, kk = no_picks_why(ds, kite) if "9:06 rows" in mn_note(ds) else (mn_note(ds), "")
+        return none("no stock to trade at 9:06" + (f" ({why_np})" if why_np else ""), key=kk)
     sp = float(c.get("money_stop_pct") or 5)
     bdays = int(float(c.get("steady_block_days") or 21))
     minpx = max(0.0, float(c.get("money_min_price") or 0))
     blk = blocked_load()
     pots, FX, soff, PV = mn_pots(c), None, "", {}        # v5.9 pots: Max+ and Shield 3, each with its own money
     if pots:
-        proof0 = n_money() < int(c.get("money_proof_trades") or 0)
+        proof0 = real and n_money() < int(c.get("money_proof_trades") or 0)     # v6.0: a dry run sizes as the plan
         PV = pots_now(c, base_money(c, cash))
         FX = shield_facts(ds)
         soff = shield_off(c, FX, tw)
@@ -4128,7 +4262,8 @@ def money_run(B, ds, c, cash, inst, kite, mm):
     else:
         parts = mn_parts(c, base_money(c, cash), tw)     # v5.8 split: Safe TOM (the money less Sai 60's), then Sai 60
     if not parts:
-        return none(f"only Rs{base_money(c, cash):,.0f} for money mode")
+        return none(f"Shield 3 sits out today: {soff}" if pots and soff else
+                    f"only Rs{base_money(c, cash):,.0f} for money mode")
     k = sum(P["k"] for P in parts)                       # 2 half legs under the cushion, else 1 (+ growth) - a part
     cushion = any(P["cushion"] for P in parts)
     big = any(P["big"] for P in parts)                   # v5.8: past 20 legs of Rs1.3 lakh: bigger legs, no risk filter
@@ -4171,6 +4306,8 @@ def money_run(B, ds, c, cash, inst, kite, mm):
         sym = x["sym"]
         if is_blocked(blk, sym, ds, bdays):
             return f"{sym}: blocked by Angel One since {blk[sym].get('first')} (the exchange's caution list)"
+        if WL.get(sym):                                    # v6.0: on NSE's watch lists - passed over (the review)
+            return f"{sym}: on NSE's watch list ({WL[sym]})"
         tok = (inst.get(sym) or (None,))[0]
         if not tok:
             return f"{sym} not in Angel One's list"
@@ -4240,7 +4377,7 @@ def money_run(B, ds, c, cash, inst, kite, mm):
     if not ok:
         return none("no leg passed the checks: " + "; ".join(notes))
     lev = float(c["leverage"])
-    proof = n_money() < int(c.get("money_proof_trades") or 0)
+    proof = real and n_money() < int(c.get("money_proof_trades") or 0)     # v6.0: a dry run practises the plan's size
     if proof:
         lev = min(lev, 1.0)
     if pots:                                             # v5.9 pots: each pot's money x money_pots_lev (1x: proof)
@@ -4313,25 +4450,11 @@ def money_run(B, ds, c, cash, inst, kite, mm):
             short=lambda: f"{EM['prac']} Money practice (no real orders" + (f", practice money {inr(pcash)}" if
                                                                            pcash else "") + "):\n" + "\n".join(
                 f"{'SELL' if x['side'] < 0 else 'BUY'} {x['sym']} - {x['qty']} shares at ~{x['px']:.2f}" + tagx(x) for x in ok) +
-            (f"\nSkipped: {', '.join(t.split(':')[0].split(' ')[0] for t in notes)}" if notes else "") +
+            (f"\nSkipped: {skip_txt(notes)}" if notes else "") +
             (f"\nShield 3 sits out today: {soff}" if soff else ""))
-        if wait_until(at(9, 15, 3)):
-            res, shres = [], []
-            for x in ok:
-                try:
-                    op = aquote(B, x["tok"]).get("open") or 0.0
-                except Exception:
-                    op = 0.0
-                fill = op > 0 and (op >= x["limit"] if x["side"] < 0 else op <= x["limit"])
-                res.append(f"{x['sym']} opened {op:.2f} -> " + ("would have FILLED" if fill else "would NOT have filled"
-                                                                if op > 0 else "not known"))
-                shres.append(f"{x['sym']} {EM['ok']} would fill (opened {op:.2f})" if fill else
-                             f"{x['sym']} {EM['no']} would not fill (opened {op:.2f})" if op > 0 else
-                             f"{x['sym']}: opening price not known")
-            rec["notes"] = "; ".join(res)
-            slog(rec)
-            say(f"{head}: " + "; ".join(res), short=lambda: f"{EM['prac']} Money practice at 9:15:\n" + "\n".join(shres))
-        return ""
+        if not wait_until(at(9, 15, 3)):
+            return ""
+        return mn_prac_start(B, ds, c, ok, cash, cap, kite, rec, head, notes, soff, pcash)   # v6.0: to each exit
     if now() > at(*ORDER_BY):
         return none(f"ready only at {now():%H:%M:%S} - too late to place the orders safely")
     per_leg = per * f
@@ -4339,7 +4462,8 @@ def money_run(B, ds, c, cash, inst, kite, mm):
     def leg_of(x):
         return dict(i=0, sym=x["sym"], tok=x["tok"], side=x["side"], px=x["px"], gap=x["gap"], uc=x["uc"], lc=x["lc"],
                     limit=x["limit"], qty_ordered=x["qty"], phase="ordering", mps=float(x.get("mps") or 0.0),
-                    risk=x.get("risk"), pred=x.get("pred"), size_rs=round(float(x.get("size_rs") or per_leg), 2),
+                    risk=x.get("risk"), pred=x.get("pred"), rank=x.get("rank"),
+                    size_rs=round(float(x.get("size_rs") or per_leg), 2),
                     part=x.get("part") or "safe", base1x=round(float(x.get("base1x") or 0.0), 2),
                     **({"pots": {p: round(float(v), 2) for p, v in x["pots"].items()}} if x.get("pots") else {}))
 
@@ -4349,8 +4473,9 @@ def money_run(B, ds, c, cash, inst, kite, mm):
                          n=sum(1 for x in ok if (P["part"] in (x.get("pots") or {}) if pots else
                                                  x.get("part") == P["part"]))) for P in parts],
              **({"pots_mode": True, "pots": {p: round(v, 2) for p, v in PV.items()}, "shield_off": soff} if pots else {}),
-             tp=float(c.get("money_target_pct") or 3), swap=True, swap_pct=float(c.get("money_swap_pct") or 1),
-             max_swaps=int(c.get("money_max_swaps") or 6), exit_at=mn_exit_at(c),
+             tp=float(c.get("money_target_pct") or 3), swap=not mn_dual(c), swap_pct=float(c.get("money_swap_pct") or 1),
+             max_swaps=int(c.get("money_max_swaps") or 6), exit_at=mn_exit_at(c), dual=mn_dual(c),   # v6.0
+             daystop_pct=mn_daystop(c), daystop_rs=round(mn_daystop(c) / 100 * cap, 2), skipped=list(notes),
              legs=[dict(leg_of(x), i=i) for i, x in enumerate(ok)])
     st_save(ds, S)
     last = [now()]                                   # v5.5: when the last order went out
@@ -4560,7 +4685,7 @@ def money_run(B, ds, c, cash, inst, kite, mm):
         + "".join(f"\n{EM['no']} {x['sym']} blocked by Angel One (exchange caution list){rep(x)}" for x in blkd)
         + (f"\nNot placed: {', '.join(x['sym'] for x in off if x not in blkd)}" if [x for x in off if x not in blkd]
            else "")
-        + (f"\nSkipped: {', '.join(t.split(':')[0].split(' ')[0] for t in notes)}" if notes else ""))
+        + (f"\nSkipped: {skip_txt(notes)}" if notes else ""))
     cut = False
     while now() < at(*SETTLE):
         if killed() and not cut and now() < at(*LATE_CANCEL):
@@ -4586,7 +4711,8 @@ def mn_watch(B, ds, S, inst, kite):
         if not legs and not uns:
             break
         eh, em = S.get("exit_at") or (14, 0)
-        why_all = "kill switch" if killed() else f"{eh}:{em:02d} exit" if now() >= at(eh, em) else None
+        why_all = ("kill switch" if killed() else "day stop" if S.get("daystop_hit") else      # v6.0: the day stop
+                   f"{eh}:{em:02d} exit" if now() >= at(eh, em) else None)
         if why_all:
             for x in legs:
                 st_exit_leg(B, ds, S, x, inst, kite, why_all)
@@ -4603,11 +4729,24 @@ def mn_watch(B, ds, S, inst, kite):
         except Exception:
             book = None
         px = st_prices(B, legs, kite)
+        dsr = float(S.get("daystop_rs") or 0)                # v6.0: the DAY STOP (2 checks in a row, every 3 s)
+        if dsr > 0 and not S.get("daystop_hit"):
+            v = st_book(S, px)
+            seen["dstop"] = seen.get("dstop", 0) + 1 if v is not None and v <= -dsr else 0
+            if seen["dstop"] >= 2:
+                S["daystop_hit"], S["daystop_at"] = f"{now():%H:%M:%S}", round(v)
+                st_save(ds, S)
+                say(f"LIVE MONEY {ds}: DAY STOP - the day is at Rs{v:+,.0f}, past -{float(S.get('daystop_pct') or 0):g}% "
+                    f"of the morning's money (-Rs{dsr:,.0f}) - closing every leg now",
+                    short=f"{EM['stop']} Money: day loss limit hit ({inr(v, sign=True)}) - closing every trade now")
+                continue
         for x in legs:
             if x.get("phase") not in ("entered", "protected", "target"):
                 continue
             if x.get("phase") == "target":                   # the resting target order is the leg's exit order
                 mn_target_step(B, ds, S, x, inst, kite, px.get(x["sym"]) or 0.0, book)
+                continue
+            if x.get("tg_oid") and book is not None and mn_dual_step(B, ds, S, x, inst, kite, book):    # v6.0 dual
                 continue
             sym, side = x["sym"], x["side"]
             tgt, trig = fnum(x.get("target")), fnum(x.get("sl_trigger")) or fnum(x.get("stop"))
@@ -4655,10 +4794,14 @@ def mn_watch(B, ds, S, inst, kite):
                     why = "price passed the stop (bot backstop)"
             else:
                 seen[k] = 0
-            if why is None and p > 0 and s == "trigger pending" and mn_swap_ok(S, x, p):
+            if why is None and p > 0 and s == "trigger pending" and not S.get("dual") and mn_swap_ok(S, x, p):
                 mn_to_target(B, ds, S, x, inst, kite, p)    # the stop order out, the resting target order in
                 continue
-            if why is None and tgt and p > 0 and side * (p - tgt) >= 0:
+            if (why is None and S.get("dual") and s == "trigger pending" and not x.get("tg_oid") and not x.get("tg_bot")
+                    and int(x.get("tg_tries") or 0) < 3):       # v6.0 dual: the target order beside the stop
+                mn_add_target(B, ds, S, x, inst, kite)
+                continue
+            if why is None and tgt and p > 0 and side * (p - tgt) >= 0 and not x.get("tg_oid"):
                 why = "target"
             if why:
                 st_exit_leg(B, ds, S, x, inst, kite, why)
@@ -4670,12 +4813,802 @@ def mn_watch(B, ds, S, inst, kite):
                     if x.get("phase") == "unsure" and h > 0:
                         st_recheck_leg(B, ds, S, x, inst, kite)       # a late fill: protect it within 30 s
                     elif x.get("phase") != "unsure" and h == 0:
-                        st_outside(B, ds, S, x)
+                        st_outside(B, ds, S, x, inst)
                 except Exception as e:
                     log(f"  position check failed: {e}")
         nap(POLL)
     if not any(x.get("phase") in LEG_OPEN for x in S["legs"]):
         mn_end(B, ds, S)
+
+
+# ---------------------------------------------------------------- v6.0: SAFE START (the outside review, 13 Dec 2026)
+NSED = f"{SAI}/data/aifade_nse"                            # NSE's daily files (money_paper's band lists, REG_IND)
+REG_KEYS = (("gsm", "GSM"), ("long_term_additional", "long-term ASM"), ("short_term_additional", "short-term ASM"),
+            ("esm", "ESM"), ("insolvency", "insolvency"))
+WATCH = {}
+SPECIAL = {"2024-01-20": "a Saturday special session", "2024-03-02": "a Saturday special session",
+           "2024-05-18": "a Saturday special session", "2024-11-01": "the Muhurat session",
+           "2025-02-01": "the Budget-day Saturday session", "2025-10-21": "the Muhurat session",
+           "2026-02-01": "the Budget-day Sunday session", "2026-11-08": "the Muhurat session"}
+TRACKF = f"{OUT}/money_track.csv"
+TCOLS = ["date", "mode", "leg", "stock", "pot", "rank", "forecast", "gap906", "px906", "limit", "qty", "size_rs",
+         "open915", "status", "entry", "fill_vs_open_pct", "stop_trigger", "target", "exit_reason", "exit_px",
+         "exit_time", "exit_vs_plan_pct", "gross_rs", "charges_rs", "net_rs", "net_pct", "notes"]
+
+
+def on_off(c, key, default="on"):
+    """v6.0: a setting that is "on" or "off" -> True if on"""
+    return str(c.get(key, default) or default).strip().lower() == "on"
+
+
+def mn_dual(c):
+    """v6.0: both exit orders at the exchange ("money_dual": "on", the default; off = the v5.9 swap at +1%)"""
+    return on_off(c, "money_dual")
+
+
+def mn_daystop(c):
+    """v6.0: the money-mode day stop in % of the morning's money (money_daystop_pct, 4; 0 / 'off' = none)"""
+    v = c.get("money_daystop_pct")
+    return 0.0 if str(v).strip().lower() in ("off", "none", "") else min(max(fnum(v) or 0.0, 0.0), 50.0)
+
+
+def mn_min_leg(c):
+    """v6.0: the smallest leg in rupees (money_min_leg, Rs10,000): a pot too small for 2 such legs trades 1"""
+    v = c.get("money_min_leg")
+    return 0.0 if str(v).strip().lower() in ("off", "none", "") else max(fnum(v) or 0.0, 0.0)
+
+
+def f2(v, n=2):
+    x = fnum(v)
+    return "" if x is None else f"{round(x, n) + 0.0:.{n}f}"
+
+
+def skip_txt(notes):
+    """v6.0: 'AAA (NSE watch list), BBB (price band)' - the stocks passed over at 9:06 with a short why"""
+    out = []
+    for t in notes:
+        low = str(t).lower()
+        why = ("NSE watch list" if "watch list" in low else "Angel One caution list" if "blocked by angel" in low else
+               "price band" if "price limit" in low else "under Rs20" if "cheap" in low else
+               "price check" if "pre-open price" in low else "not in Angel One's list" if "not in angel" in low else
+               "no price" if "no 9:06 price" in low else "no money left" if "money" in low else "")
+        out.append(str(t).split(":")[0].split(" ")[0] + (f" ({why})" if why else ""))
+    return ", ".join(out)
+
+
+# ---- NSE's watch lists (the review: skip stocks on them)
+def reg_fetch(ds):
+    """v6.0: NSE's REG_IND file of day ds (the stocks on its watch lists) -> data/aifade_nse/reg_<yyyymmdd>.csv.gz ->
+    'have' | 'saved' | why not (never stops the run; about 15 s at most)"""
+    f = f"{NSED}/reg_{ds.replace('-', '')}.csv.gz"
+    if os.path.exists(f):
+        return "have"
+    try:
+        import requests
+        d = datetime.strptime(ds, "%Y-%m-%d")
+        r = requests.get(f"https://nsearchives.nseindia.com/content/cm/REG_IND{d:%d%m%y}.csv",
+                         headers={"User-Agent": "Mozilla/5.0", "Accept": "text/csv,*/*"}, timeout=(5, 10))
+        if r.status_code == 200 and "symbol" in r.text[:800].lower() and r.text.count("\n") > 100:
+            os.makedirs(NSED, exist_ok=True)
+            with gzip.open(f + ".tmp", "wt") as fh:
+                fh.write(r.text)
+            os.replace(f + ".tmp", f)
+            return "saved"
+        return f"not served ({r.status_code})"
+    except Exception as e:
+        return f"not downloaded ({type(e).__name__})"
+
+
+def watch_list(ds, fetch=True):
+    """v6.0: NSE's watch lists (GSM, long / short-term ASM, ESM, insolvency) -> ({stock: 'ESM 1, ...'}, the file's day
+    'yyyymmdd' or None): the day's REG_IND file (downloaded first), else the newest one at most 7 days old"""
+    if ds in WATCH:
+        return WATCH[ds]
+    import glob
+    got = reg_fetch(ds) if fetch else "not fetched"
+    key = ds.replace("-", "")
+    fs = sorted(f for f in glob.glob(f"{NSED}/reg_*.csv.gz") if os.path.basename(f)[4:12] <= key)
+    out, day = {}, None
+    if fs and (datetime.strptime(ds, "%Y-%m-%d") - datetime.strptime(os.path.basename(fs[-1])[4:12], "%Y%m%d")).days <= 7:
+        try:
+            with gzip.open(fs[-1], "rt", newline="", errors="replace") as fh:
+                rows = list(csv.DictReader(fh))
+            cols = {k: nm for k in (rows[0].keys() if rows else []) for kk, nm in REG_KEYS
+                    if str(k or "").strip().lower().startswith(kk)}
+            for r in rows:
+                fl = [f"{nm} {str(r.get(k) or '').strip()}" for k, nm in cols.items()
+                      if str(r.get(k) or "100").strip() not in ("100", "")]
+                sym = str(r.get("Symbol") or "").strip()
+                if fl and sym:
+                    out[sym] = ", ".join(fl)
+            day = os.path.basename(fs[-1])[4:12]
+        except Exception as e:
+            out, day = {}, None
+            log(f"  NSE watch list file {os.path.basename(fs[-1])}: {type(e).__name__}: {str(e)[:80]}")
+    log(f"  NSE watch list: today's file {got}; " + (f"using the file of {day} - {len(out)} stocks on it" if day else
+                                                    "no file within 7 days - not checked today"))
+    WATCH[ds] = (out, day)
+    return WATCH[ds]
+
+
+# ---- special sessions (the review: skip the morning after any of them)
+def prev_trading(ds):
+    """v6.0: the weekday before ds that is not an NSE holiday (HOLIDAYS)"""
+    d = datetime.strptime(ds, "%Y-%m-%d").date() - timedelta(days=1)
+    while d.weekday() >= 5 or f"{d:%Y-%m-%d}" in HOLIDAYS:
+        d -= timedelta(days=1)
+    return f"{d:%Y-%m-%d}"
+
+
+def special_days(ds, kite=None, back=10):
+    """v6.0: {date: what} - the special sessions in the `back` days before ds: NSE's known ones (SPECIAL), the
+    money_special_days setting, and from Kite's NIFTY 50 5-minute candles any session on a weekend or an NSE holiday,
+    or a weekday session that began at 10:00 or later or ended before 14:00 (e.g. Muhurat)"""
+    c = cfg()
+    lo = f"{datetime.strptime(ds, '%Y-%m-%d') - timedelta(days=back):%Y-%m-%d}"
+    out = {d: w for d, w in SPECIAL.items() if lo <= d < ds}
+    for d in c.get("money_special_days") or []:
+        if lo <= str(d) < ds:
+            out[str(d)] = "a special session (money_special_days)"
+    if kite is not None:
+        try:
+            d1 = datetime.strptime(ds, "%Y-%m-%d")
+            rows = kite.historical_data(256265, d1 - timedelta(days=back), d1 - timedelta(seconds=1), "5minute") or []
+            by = {}
+            for r in rows:
+                t = r.get("date")
+                if isinstance(t, str):
+                    t = datetime.fromisoformat(t)
+                if t is not None:
+                    by.setdefault(f"{t:%Y-%m-%d}", []).append(t)
+            for d, ts in by.items():
+                if d >= ds:
+                    continue
+                a, b = min(ts), max(ts)
+                wk = datetime.strptime(d, "%Y-%m-%d").weekday()
+                when = f"{a:%H:%M}-{b + timedelta(minutes=5):%H:%M}"
+                if wk >= 5 or d in HOLIDAYS:
+                    out[d] = f"a session on a {'weekend' if wk >= 5 else 'holiday'} ({when})"
+                elif (a.hour, a.minute) >= (10, 0) or (b.hour, b.minute) < (14, 0):
+                    out[d] = f"a short session ({when})"
+        except Exception as e:
+            log(f"  special sessions from Kite: {type(e).__name__}: {str(e)[:80]} - the known dates only")
+    return out
+
+
+def special_skip(c, ds, kite=None):
+    """v6.0: '' or why money mode sits out ds: the first trading day after a special session (Muhurat, a weekend
+    session ...: its 'yesterday' is not a normal day for the AI's numbers), or ds itself a known special day"""
+    if not on_off(c, "money_special"):
+        return ""
+    extra = [str(d) for d in c.get("money_special_days") or []]
+    if ds in SPECIAL or ds in extra:
+        return f"today is a special session day ({SPECIAL.get(ds, 'money_special_days')})"
+    pv = prev_trading(ds)
+    sp = special_days(ds, kite)
+    hit = sorted(d for d in sp if pv <= d < ds)
+    if not hit:
+        return ""
+    d = hit[-1]
+    return (f"the first trading day after a special session ({datetime.strptime(d, '%Y-%m-%d'):%a %d %b}: {sp[d]}) - "
+            f"its 'yesterday' numbers are not a normal day's")
+
+
+# ---- the morning checks (the review: never a silent morning)
+def paper_ready(ds):
+    """v6.0: is the paper bot's data made for ds? (data/openpaper/ready.pkl: its first bytes name its day) ->
+    (True | False | None = cannot tell, its day or None)"""
+    try:
+        with open(f"{OPX}/ready.pkl", "rb") as fh:
+            head = fh.read(800)
+    except FileNotFoundError:
+        return False, None
+    except Exception:
+        return None, None
+    m = re.search(rb"\x8c\x03day\x94\x8c\x0a(\d{4}-\d\d-\d\d)", head)
+    if not m:
+        return None, None
+    day = m.group(1).decode()
+    return day == ds, day
+
+
+def no_picks_why(ds, kite=None):
+    """v6.0: why there is no 9:06 list -> (text, key): the paper bot's data not ready (last evening's prep), no Kite
+    login, no 9:06 rows, or the money AI's own note"""
+    rdy, day = paper_ready(ds)
+    if rdy is False:
+        return (f"the paper bot's data for today was not ready - last evening's prep made {day or 'nothing'} (was Kite "
+                f"logged in yesterday?)"), "final"
+    if not kite_ok(kite) and not kite_ok(get_kite()):
+        return "Kite was not logged in by 9:05", "kite"
+    if not os.path.exists(f"{OPX}/morning_{ds}_early.csv.gz"):
+        return "the paper bot made no 9:06 prices (see logs/open_paper.log)", "rows"
+    return (mn_note(ds) or "the money AI made no list"), "note"
+
+
+def morning_sent(ds):
+    return jread(f"{OUT}/morning_{ds}.json").get("sent") or {}
+
+
+def morning_check():
+    """v6.0, cron 8:30 / 8:50 / 9:00 IST Mon-Fri (read-only: no orders, no waiting): 8:30 and 8:50 - a Telegram alert
+    while Kite is not logged in; 9:00 - 'no trade today' with the reason when there is one (the kill switch, an NSE
+    holiday, the paper bot's data not ready, a turn-of-the-month or special-session day, no money AI models); Kite
+    still not logged in at 9:00 = a last warning. Each message once a day (data/live/morning_<date>.json)"""
+    D = now()
+    ds = f"{D:%Y-%m-%d}"
+    if D.weekday() >= 5:
+        return log(f"{ds}: weekend - nothing to check")
+    c = cfg()
+    mm = money_mode(c)
+    if mm[0] == "off":
+        return log("money mode is off - no morning check")
+    MF = f"{OUT}/morning_{ds}.json"
+    M = jread(MF)
+    sent = M.setdefault("sent", {})
+    day = f"{D:%a %d %b}"
+
+    def tell(key, text):
+        if key in sent:
+            return log(f"  (already sent today at {sent[key]}: {key})")
+        sent[key] = f"{now():%H:%M}"
+        try:
+            os.makedirs(OUT, exist_ok=True)
+            with open(MF + ".tmp", "w") as fh:
+                json.dump(M, fh, indent=1)
+            os.replace(MF + ".tmp", MF)
+        except Exception as e:
+            log(f"  (data/live/morning_{ds}.json not written: {type(e).__name__})")
+        say(text, short=text)
+
+    late = (D.hour, D.minute) >= (8, 55)
+    if ds in HOLIDAYS:
+        return tell("final", f"{EM['stop']} No trade today ({day}): NSE holiday") if late else log("NSE holiday")
+    kite = get_kite()
+    kok = kite_ok(kite)
+    log(f"MORNING CHECK {VERSION} {ds} {D:%H:%M}: money mode {mm[0]}, Kite {'logged in' if kok else 'NOT logged in'}")
+    if not late:
+        if not kok:
+            tell("kite1" if D.hour * 60 + D.minute < 525 else "kite2",
+                 f"{EM['warn']} Kite is not logged in yet ({D:%H:%M}) - please log in now. The 9:06 picks need it, and "
+                 f"so does this evening's data for tomorrow.")
+        return None
+    why = []
+    g = gates(c)
+    if g:
+        why.append(g.split(" (")[0])
+    rdy, rday = paper_ready(ds)
+    if rdy is False:
+        why.append(f"the paper bot's data is not ready - last evening's prep made {rday or 'nothing'} (Kite not logged "
+                   f"in yesterday?)")
+    tw = tom_day(ds) if mn_tom(c) else ""
+    if tw and ((mn_pots(c) and pots_now(c, 100.0)["maxp"] <= 0) or (not mn_pots(c) and mn_sai60(c) <= 0)):
+        why.append(f"turn of the month ({tw})" + (" - Shield 3 sits these days out" if mn_pots(c) else ""))
+    sk = special_skip(c, ds, kite if kok else None)
+    if sk:
+        why.append(sk)
+    if not os.path.exists(f"{MPICKS}/models.pkl"):
+        why.append("the money AI's models are missing (data/money/models.pkl)")
+    if why:
+        M["final"] = why[0]
+        return tell("final", f"{EM['stop']} No trade today ({day}): " + "; ".join(why))
+    if not kok:
+        return tell("kite3", f"{EM['warn']} Kite is still not logged in (9:00) - log in before 9:05, or there is no "
+                             f"trade today.")
+    log("  all set: no reason for no trade known at 9:00")
+    return None
+
+
+# ---- the signal log (the review: expected vs actual fill, refused or not, exit reason)
+def track_save(ds, mode, rows):
+    """v6.0: the day's signals -> data/live/money_track.csv (one line per signal; the day's lines of this mode are
+    written again)"""
+    try:
+        try:
+            with open(TRACKF) as fh:
+                old = list(csv.DictReader(fh))
+        except FileNotFoundError:
+            old = []
+        keep = [r for r in old if not (r.get("date") == ds and r.get("mode") == mode)]
+        new = keep + [{k: r.get(k, "") for k in TCOLS} for r in rows]
+        os.makedirs(OUT, exist_ok=True)
+        with open(TRACKF + ".tmp", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=TCOLS)
+            w.writeheader()
+            w.writerows(sorted(new, key=lambda r: (str(r["date"]), str(r["mode"]), f"{str(r.get('leg') or ''):>3}")))
+        os.replace(TRACKF + ".tmp", TRACKF)
+    except Exception as e:
+        log(f"  (data/live/money_track.csv not written: {type(e).__name__}: {str(e)[:80]})")
+
+
+def track_row(ds, S, x, mode):
+    """v6.0: one signal's line: the 9:06 price, forecast and limit, the 9:15 open (the would-be fill), the fill, the
+    exit; *_vs_* in % (+ = better than the 9:15 open / the planned stop or target price)"""
+    side = int(x.get("side") or -1)
+    real = mode == "real"
+    entry = fnum(x.get("entry_avg") if real else x.get("entry"))
+    op = fnum(x.get("open915"))
+    q = int(x.get("qty0") or x.get("qty") or x.get("qty_ordered") or 0) if (entry or not real) else int(
+        x.get("qty_ordered") or 0)
+    why = str(x.get("exit_reason") or "")
+    ex = fnum(x.get("exit_avg") if real else x.get("exit_px"))
+    ref = (fnum(x.get("sl_trigger")) or fnum(x.get("stop"))) if "stop" in why.lower() else fnum(
+        x.get("target")) if why == "target" else None
+    net = fnum(x.get("net"))
+    note = str(x.get("note") or "")
+    if entry:
+        st = "traded"
+    elif real and any(w in note.lower() for w in ("refused", "blocked", "rejected")):
+        st = "refused"
+    elif x.get("phase") in ("nofill",) or "not filled" in note:
+        st = "not filled"
+    elif x.get("phase") == "noprice":
+        st = "no open price"
+    else:
+        st = str(x.get("phase") or "")
+    gross = fnum(x.get("gross"))
+    ch = fnum(x.get("ch"))
+    if real and entry and ex and q:
+        gross = (ex - entry) * q * side
+        ch = (net - gross) * -1 if net is not None else None
+    return dict(date=ds, mode=mode, leg=x.get("i", ""), stock=x.get("sym", ""),
+                pot=(pots_tag(x).strip(" []") if x.get("pots") else PART_TXT.get(x.get("part"), "")),
+                rank=x.get("rank", "") or "", forecast=f2(x.get("pred"), 3), gap906=f2(x.get("gap")),
+                px906=f2(x.get("px")), limit=f2(x.get("limit")), qty=q or "", size_rs=f2(x.get("size_rs"), 0),
+                open915=f2(op), status=st, entry=f2(entry),
+                fill_vs_open_pct=f2(-side * (entry - op) / op * 100, 3) if op and entry else "",
+                stop_trigger=f2(x.get("sl_trigger") or x.get("stop")), target=f2(x.get("target")),
+                exit_reason=why, exit_px=f2(ex), exit_time=x.get("t_out", ""),
+                exit_vs_plan_pct=f2(side * (ex - ref) / ref * 100, 3) if ex and ref else "",
+                gross_rs=f2(gross, 0), charges_rs=f2(ch, 0), net_rs=f2(net, 0),
+                net_pct=f2(net / (q * entry) * 100, 3) if net is not None and q and entry else "",
+                notes=(note + (" | " + str(x.get("tg_bot")) if x.get("tg_bot") else ""))[:200])
+
+
+def skip_row(ds, mode, t):
+    return dict(date=ds, mode=mode, stock=str(t).split(":")[0].split(" ")[0], status="skipped", notes=str(t)[:200])
+
+
+def track_stats(mode):
+    """v6.0: (trades, won, average net % a trade or None, total Rs) of the traded lines of one mode"""
+    try:
+        with open(TRACKF) as fh:
+            T = [r for r in csv.DictReader(fh) if r.get("mode") == mode and r.get("status") == "traded"]
+    except Exception:
+        T = []
+    nets = [fnum(r.get("net_rs")) or 0.0 for r in T]
+    pcts = [v for v in (fnum(r.get("net_pct")) for r in T) if v is not None]
+    return len(T), sum(1 for v in nets if v > 0), (sum(pcts) / len(pcts) if pcts else None), sum(nets)
+
+
+# ---- PRACTICE: a dry run follows each would-be trade to its exit on live prices
+def mn_prac_open(ds):
+    """v6.0: the day's practice state while a practice leg is still followed (None: none)"""
+    S = st_load(ds, "money")
+    if S.get("mode") == "dry" and S.get("phase") != "closed" and any(
+            x.get("phase") == "sim" for x in S.get("legs") or []):
+        return S
+    return None
+
+
+def mn_prac_close(S, x, p, why):
+    """v6.0 practice: a would-be leg closed on paper at price p - a target fills at the target (a resting order), a
+    stop at its trigger or worse, every other exit at p; 0.05% slippage except on the target; Angel One's charges"""
+    side, q, a = int(x["side"]), int(x["qty"]), float(x["entry"])
+    if why == "target":
+        out = float(x["target"])
+    else:
+        if why == "stop-loss":
+            stp = float(x["stop"])
+            p = max(stp, p) if side < 0 else min(stp, p)
+        out = p * (1 - side * EST_SLIP)
+    gross = (out - a) * q * side
+    ch = charges(q * out, q * a) if side < 0 else charges(q * a, q * out)
+    x.update(phase="closed", exit_reason=why, exit_px=round(out, 4), t_out=f"{now():%H:%M:%S}", gross=round(gross, 2),
+             ch=round(ch, 2), net=round(gross - ch, 2))
+    log(f"  practice {x['sym']}: {why} at {out:.2f} -> Rs{gross - ch:+,.0f} after charges")
+
+
+def mn_prac_book(S, px):
+    """v6.0 practice: the day's money now (closed legs + open legs at the last price less closing costs) or None"""
+    tot = 0.0
+    for x in S.get("legs") or []:
+        if x.get("phase") == "closed" and x.get("entry"):
+            tot += float(x.get("net") or 0)
+        elif x.get("phase") == "sim":
+            p = px.get(x["sym"]) or 0.0
+            if p <= 0:
+                return None
+            side, q, a = int(x["side"]), int(x["qty"]), float(x["entry"])
+            out = p * (1 - side * EST_SLIP)
+            tot += (out - a) * q * side - (charges(q * out, q * a) if side < 0 else charges(q * a, q * out))
+    return tot
+
+
+def mn_prac_start(B, ds, c, ok, cash, cap, kite, rec, head, notes, soff, pcash):
+    """v6.0 PRACTICE from 9:15:03: a would-be leg is in at the 9:15 open if that is at or above its limit (a short),
+    with the real legs' exits from that price; the 9:15 message as before; then followed to its exit"""
+    sp, tp = float(c.get("money_stop_pct") or 5), float(c.get("money_target_pct") or 3)
+    opens = {}
+    for k in range(3):
+        need = [x for x in ok if not opens.get(x["sym"])]
+        if not need:
+            break
+        try:
+            QO = aquote_many(B, [x["tok"] for x in need])
+        except Exception:
+            QO = {}
+        for x in need:
+            op = (QO.get(str(x["tok"])) or {}).get("open") or 0.0
+            if op <= 0:
+                try:
+                    op = aquote(B, x["tok"]).get("open") or 0.0
+                except Exception:
+                    op = 0.0
+            if op > 0:
+                opens[x["sym"]] = op
+        if len(opens) < len(ok) and k < 2:
+            nap(5)
+    legs, res, shres = [], [], []
+    for i, x in enumerate(ok):
+        op = opens.get(x["sym"]) or 0.0
+        fill = op > 0 and (op >= x["limit"] if x["side"] < 0 else op <= x["limit"])
+        L = dict(i=i, sym=x["sym"], tok=x["tok"], side=x["side"], px=x["px"], gap=x["gap"], limit=x["limit"],
+                 qty=int(x["qty"]), size_rs=round(float(x.get("size_rs") or 0), 2), pred=x.get("pred"),
+                 rank=x.get("rank"), part=x.get("part") or "", open915=op,
+                 **({"pots": {p: round(float(v), 2) for p, v in x["pots"].items()}} if x.get("pots") else {}))
+        if fill:                                          # the stop and the target on the price step, as real orders
+            tk, rd = max(table_tick(op), 0.05), "up" if x["side"] < 0 else "down"
+            L.update(phase="sim", entry=op, stop=rt(op * (1 - x["side"] * sp / 100), tk, rd),
+                     target=rt(op * (1 + x["side"] * tp / 100), tk, rd), t_in=f"{now():%H:%M:%S}")
+        else:
+            L.update(phase="nofill" if op > 0 else "noprice",
+                     note="not filled: opened beyond the limit" if op > 0 else "opening price not known")
+        legs.append(L)
+        res.append(f"{x['sym']} opened {op:.2f} -> " + ("would have FILLED" if fill else "would NOT have filled"
+                                                         if op > 0 else "not known"))
+        shres.append(f"{x['sym']} {EM['ok']} would fill (opened {op:.2f})" if fill else
+                     f"{x['sym']} {EM['no']} would not fill (opened {op:.2f})" if op > 0 else
+                     f"{x['sym']}: opening price not known")
+    dp = mn_daystop(c)
+    S = dict(date=ds, kind="money", mode="dry", phase="open", account=cash, base=cap, practice_money=pcash, sp=sp, tp=tp,
+             exit_at=mn_exit_at(c), daystop_pct=dp, daystop_rs=round(dp / 100 * cap, 2), skipped=list(notes),
+             shield_off=soff, legs=legs)
+    st_save(ds, S)
+    rec["notes"] = "; ".join(res)
+    slog(rec)
+    eh, em = S["exit_at"]
+    sim = [x for x in legs if x.get("phase") == "sim"]
+    say(f"{head}: " + "; ".join(res) + (f" | followed to the exit: stop {sp:g}% / target {tp:g}% / day stop {dp:g}% / "
+                                        f"out by {eh}:{em:02d}" if sim else ""),
+        short=lambda: f"{EM['prac']} Money practice at 9:15:\n" + "\n".join(shres) + (
+            f"\nFollowed to the exit (stop {sp:g}% / target {tp:g}% / out {eh}:{em:02d}) - the result comes after"
+            if sim else ""))
+    return mn_prac_watch(B, ds, S, kite)
+
+
+def mn_prac_watch(B, ds, S, kite):
+    """v6.0 PRACTICE: the would-be legs on live prices every 3 s until each is out (stop / target / the day stop /
+    the exit time / the kill switch), then the day's practice line"""
+    seen, last_save = {"d": 0}, now()
+    dsr = float(S.get("daystop_rs") or 0)
+    while True:
+        legs = [x for x in S["legs"] if x.get("phase") == "sim"]
+        if not legs:
+            break
+        eh, em = S.get("exit_at") or (14, 0)
+        why_all = ("kill switch" if killed() else "day stop" if S.get("daystop_hit") else
+                   f"{eh}:{em:02d} exit" if now() >= at(eh, em) else None)
+        px = st_prices(B, legs, kite)
+        if why_all:
+            for x in legs:
+                p = px.get(x["sym"]) or float(x.get("last_px") or 0) or float(x["entry"])
+                mn_prac_close(S, x, p, why_all)
+            break
+        for x in legs:
+            p = px.get(x["sym"]) or 0.0
+            if p <= 0:
+                continue
+            side = int(x["side"])
+            if side * (float(x["stop"]) - p) >= 0:
+                mn_prac_close(S, x, p, "stop-loss")
+            elif side * (p - float(x["target"])) >= 0:
+                mn_prac_close(S, x, p, "target")
+        if dsr > 0 and not S.get("daystop_hit"):
+            v = mn_prac_book(S, px)
+            seen["d"] = seen["d"] + 1 if v is not None and v <= -dsr else 0
+            if seen["d"] >= 2:
+                S["daystop_hit"], S["daystop_at"] = f"{now():%H:%M:%S}", round(v)
+                st_save(ds, S)
+                log(f"  practice DAY STOP: the day is at Rs{v:+,.0f} (the limit -Rs{dsr:,.0f}) - every practice leg closes")
+                continue
+        if (now() - last_save).total_seconds() >= 30:
+            st_save(ds, S)
+            last_save = now()
+        nap(POLL)
+    st_save(ds, S)
+    return mn_prac_end(ds, S)
+
+
+def mn_prac_end(ds, S):
+    """v6.0 practice: the day's lines -> money_track.csv and money_log.csv, one Telegram message"""
+    if S.get("phase") == "closed":
+        return ""
+    S["phase"] = "closed"
+    st_save(ds, S)
+    legs = S.get("legs") or []
+    tr = [x for x in legs if x.get("entry") and x.get("phase") == "closed"]
+    net = sum(float(x.get("net") or 0) for x in tr)
+    track_save(ds, "dry", [track_row(ds, S, x, "dry") for x in legs] + [skip_row(ds, "dry", t) for t in
+                                                                         S.get("skipped") or []])
+    pct = (lambda x: float(x.get("net") or 0) / max(int(x["qty"]) * float(x["entry"]), 1.0) * 100)
+    slog(dict(_kind="money", date=ds, mode="dry", legs=" ".join(f"SHORT:{x['sym']}:{x.get('phase')}" if x["side"] < 0
+                                                                else f"BUY:{x['sym']}:{x.get('phase')}" for x in legs),
+              filled=len(tr), net_rs=f"{net:.0f}",
+              notes=("practice: " + "; ".join(f"{x['sym']} {x.get('exit_reason')} {float(x.get('net') or 0):+.0f}"
+                                              for x in tr) + (f"; day stop {S['daystop_hit']}" if S.get("daystop_hit")
+                                                              else "")) if tr else "practice: nothing filled"))
+    if not tr:
+        return ""
+    n, won, avg, tot = track_stats("dry")
+    say(f"MONEY PRACTICE {ds}: day done - Rs{net:+,.0f} after charges (" + ", ".join(
+        f"{x['sym']} {x.get('exit_reason')} at {float(x.get('exit_px') or 0):.2f} {x.get('t_out', '')} "
+        f"Rs{float(x.get('net') or 0):+,.0f} ({pct(x):+.2f}%)" for x in tr) + ")" +
+        (f" | day stop at {S['daystop_hit']}" if S.get("daystop_hit") else "") +
+        f" | practice so far: {n} trades, {won} won" + (f", avg {avg:+.2f}% a trade" if avg is not None else "") +
+        f", Rs{tot:+,.0f}",
+        short=lambda: f"{EM['prac']} Practice today (no real orders): {pnl(net)}\n" + "\n".join(
+            f"{x['sym']}: {why_txt(x.get('exit_reason'))} {inr(float(x.get('net') or 0), sign=True)} ({pct(x):+.2f}%)"
+            for x in tr) + (f"\nDay loss limit hit at {S['daystop_hit']}" if S.get("daystop_hit") else "") +
+        f"\nPractice so far: {n} trades, {won} won" + (f", avg {avg:+.2f}% a trade" if avg is not None else ""))
+    return ""
+
+
+# ---- REAL money: both exit orders at the exchange
+def fills_known(B, oid):
+    """v6.0: an order's fills from Angel One's trade book -> (shares, average, readable)"""
+    try:
+        r = B.call("tradeBook") or {}
+        if r.get("status") is False:
+            return 0, 0.0, False
+        rows = r.get("data") or []
+    except Exception:
+        return 0, 0.0, False
+    n, v = 0, 0.0
+    for t in rows:
+        if str(t.get("orderid")) == str(oid):
+            k = int(float(t.get("fillsize") or 0))
+            n, v = n + k, v + k * (fnum(t.get("fillprice")) or 0.0)
+    return n, (v / n if n else 0.0), True
+
+
+def kill_count(B, oid, variety):
+    """v6.0: an exit order cancelled until final -> (status, shares filled, average). The order list unreadable ->
+    the trade book counts its fills (V30: an unreadable list is not 'nothing filled'): status 'unread', or 'unknown'
+    when the trade book cannot be read either"""
+    o = B.kill(oid, variety)
+    if o is not None:
+        n, a = filled(o)
+        if B.st(o) == "complete" and n == 0:
+            n, a, _ = fills_known(B, oid)
+        return B.st(o) or "unknown", n, a
+    n, a, ok = fills_known(B, oid)
+    return ("unread" if ok else "unknown"), n, a
+
+
+def exits_kill(B, x):
+    """v6.0: the leg's exit orders (the target order first, then the stop) cancelled until final -> [(kind, order id,
+    status, shares filled, average)]"""
+    R = []
+    for kind, key, var in (("target", "tg_oid", "NORMAL"), ("stop", "sl_oid", "STOPLOSS")):
+        if x.get(key):
+            s, n, a = kill_count(B, x[key], var)
+            R.append((kind, str(x[key]), s, n, a))
+    return R
+
+
+def mn_exits_fills(B, ds, S, x, inst, kite, R, why):
+    """v6.0: the leg's exit orders are cancelled or final (R from exits_kill) and what they filled is counted: a full
+    fill ends the leg ('target' / 'stop-loss order filled'); BOTH filled (a fast market) -> the extra shares are closed
+    at once; part filled -> counted, the rest stays open with no exit order -> 'done' | 'open' | 'unknown' (neither the
+    order list nor the trade book readable: nothing changed)"""
+    sym, side, q = x["sym"], x["side"], int(x["qty"])
+    if any(r[2] == "unknown" for r in R):
+        return "unknown"
+    for kind, oid, s, n, a in R:
+        if s not in DONE and s != "unread":
+            say(f"LIVE ALERT {sym}: the {kind} order {oid} could not be cancelled ('{s}') - the bot counts what it filled; "
+                f"CHECK THE ANGEL ONE APP and cancel it if it is still open")
+    n_t = sum(r[3] for r in R)
+    v_t = sum(r[3] * r[4] for r in R)
+    for k in ("tg_oid", "sl_oid", "tg_px"):
+        x.pop(k, None)
+    if n_t <= 0:
+        x["phase"] = "entered"
+        st_save(ds, S)
+        return "open"
+    full = [r[0] for r in R if r[2] == "complete" or r[3] >= q]
+    reason = "target" if "target" in full else "stop-loss order filled" if "stop" in full else why
+    if n_t < q:
+        x.update(out_n=int(x.get("out_n") or 0) + n_t, out_v=float(x.get("out_v") or 0) + v_t, qty=q - n_t,
+                 phase="entered")
+        st_save(ds, S)
+        log(f"  {sym}: the exit orders filled {n_t} of {q} shares - {q - n_t} still open")
+        return "open"
+    avg = avg_all = v_t / n_t
+    if n_t > q:                                            # both filled: the extra shares the other way, closed at once
+        extra = n_t - q
+        say(f"LIVE ALERT {sym}: BOTH exit orders filled ({n_t} shares for a leg of {q}) - closing the {extra} extra "
+            f"shares now", short=f"{EM['warn']} {sym}: both exit orders filled - closing {extra} extra shares now")
+        en, ea = close_out(B, sym, x["tok"], -side, extra, tick_of(inst or {}, sym, avg_all), kite,
+                           "both exit orders filled")
+        avg = (v_t - en * ea - (extra - en) * avg_all) / q    # the leg's own exit price once the extra shares went back
+        x["extra_net"] = -(charges(en * avg_all, en * ea) if side < 0 else charges(en * ea, en * avg_all)) if en else 0.0
+        x["note"] = (str(x.get("note") or "") + f" both exit orders filled: {en} of {extra} extra shares closed").strip()
+        if len(full) > 1:
+            reason = "both exit orders filled"
+    st_leg_done(B, ds, S, x, reason, avg, q)
+    return "done"
+
+
+def mn_target_gone(B, ds, S, x, inst, kite, o):
+    """v6.0 dual: the target order was cancelled or rejected (by Angel One / the exchange, not the bot): what it filled
+    is counted (the stop order then fitted to the shares left), and the bot closes at the target price itself from now
+    on - no new target order (no loop)"""
+    sym, s = x["sym"], B.st(o) or "gone"
+    n, a = filled(o)
+    oid = str(x.get("tg_oid") or "")
+    if n > 0:
+        x.pop("tg_oid", None)
+        R = [("target", oid, s, n, a)] + exits_kill(B, x)
+        r = mn_exits_fills(B, ds, S, x, inst, kite, R, "target")
+        if r == "unknown":
+            x["tg_oid"] = oid                              # asked again at the next check
+            st_save(ds, S)
+            return None
+        if r == "done":
+            return r
+    x["tg_bot"] = f"target order {s}" + (f" ({str((o or {}).get('text'))[:80]})" if (o or {}).get("text") else "")
+    x.pop("tg_oid", None)
+    x.pop("tg_px", None)
+    st_save(ds, S)
+    if not x.get("sl_oid"):                                # the rest has no exit order now: a stop at once
+        res, o2 = st_place_stop(B, ds, S, x, inst, then="closing the leg")
+        if res == "filled":
+            k, a2 = filled(o2)
+            return st_leg_done(B, ds, S, x, "stop-loss order filled", a2, k)
+        if res != "ok":
+            return st_exit_leg(B, ds, S, x, inst, kite, "no stop order")
+    say(f"LIVE MONEY {sym}: the target order is {s} ({x['tg_bot']}) - the stop-loss order stays at the exchange; the bot "
+        f"closes at the target price itself", short=f"{EM['warn']} {sym}: target order {s} - the stop-loss stays, the "
+                                                    f"bot closes at the target itself")
+    return "bot"
+
+
+def mn_add_target(B, ds, S, x, inst, kite):
+    """v6.0 dual: the target order (a LIMIT at the target) goes to the exchange BESIDE the stop-loss order: both wait
+    there, the first to fill wins and the other is cancelled at the next check (3 s). Not taken by Angel One -> the
+    stop stays and the bot closes at the target price itself (x['tg_bot']); never two target orders"""
+    sym, tok, side = x["sym"], x["tok"], x["side"]
+    tgt = float(x["target"])
+    lim = rt(tgt, tick_of(inst, sym, tgt), "up" if side < 0 else "down")
+    x["tg_tries"] = int(x.get("tg_tries") or 0) + 1
+    st_save(ds, S)
+    oid, why = B.place(ticket(sym, tok, "BUY" if side < 0 else "SELL", int(x["qty"]), lim))
+    o = B.wait(oid, ("open", "complete"), 10) if oid else None
+    s = B.st(o)
+    if oid and o is not None and s not in ("open", "complete") and s not in DONE:   # neither working nor final
+        o = B.kill(oid, "NORMAL") or o
+        s = B.st(o)
+        if s not in DONE:
+            say(f"LIVE ALERT {sym}: the target order {oid} is '{s}' and could not be cancelled - the bot watches it; "
+                f"check the Angel One app")
+    if oid and s in ("cancelled", "rejected"):
+        x["tg_oid"] = oid
+        return mn_target_gone(B, ds, S, x, inst, kite, o)
+    if oid:
+        x.update(tg_oid=oid, tg_px=lim)
+        st_save(ds, S)
+        sj_save(dict(leg_row(ds, S, x), status="OPEN", notes=f"target order {oid} at {lim:.2f} beside the stop-loss "
+                                                             f"order {x.get('sl_oid', '')}"))
+        log(f"  {sym}: target order {oid} ({'BUY' if side < 0 else 'SELL'} {x['qty']} at {lim:.2f}) waits beside the "
+            f"stop-loss order {x.get('sl_oid')}")
+        if s == "complete":
+            mn_exits_fills(B, ds, S, x, inst, kite, exits_kill(B, x), "target")
+        return "ok"
+    x["tg_bot"] = f"target order not taken: {str(why or s)[:120]}"
+    st_save(ds, S)
+    say(f"LIVE MONEY {sym}: Angel One did not take the target order ({x['tg_bot']}) - the stop-loss order stays at the "
+        f"exchange; the bot closes at the target price itself",
+        short=f"{EM['warn']} {sym}: target order refused - the stop-loss stays, the bot closes at the target itself")
+    return "bot"
+
+
+def mn_dual_step(B, ds, S, x, inst, kite, book):
+    """v6.0 dual: a leg with both exit orders at the exchange - one filled -> the other cancelled at once and the leg
+    done; the target order gone -> mn_target_gone -> True if the leg was dealt with in this check"""
+    o_t = book.get(str(x.get("tg_oid")))
+    o_s = book.get(str(x.get("sl_oid"))) if x.get("sl_oid") else None
+    s_t, s_s = B.st(o_t), B.st(o_s)
+    if s_t == "complete" or s_s == "complete":
+        mn_exits_fills(B, ds, S, x, inst, kite, exits_kill(B, x),
+                       "target" if s_t == "complete" else "stop-loss order filled")
+        return True
+    if s_t in ("cancelled", "rejected"):
+        mn_target_gone(B, ds, S, x, inst, kite, o_t)
+        return True
+    return False
+
+
+def mn_review(c, T):
+    """v6.0, the REVIEW lines (1 false alarm in 20 for a bot that works as tested): the average real trade (net % of its
+    money) under -0.65% over the last 15 trades, -0.34% over 30 or -0.05% over 60 -> '' or why"""
+    if not on_off(c, "money_review"):
+        return ""
+    pct = []
+    for r in T:
+        q, a, v = fnum(r.get("qty")), fnum(r.get("entry_avg")), fnum(r.get("net_rs"))
+        if q and a and v is not None:
+            pct.append(v / (q * a) * 100)
+    try:
+        lines = [(int(n), float(lim)) for n, lim in (c.get("money_review_lines") or [])]
+    except (TypeError, ValueError):
+        lines = []
+    for n, lim in sorted(lines or [(15, -0.65), (30, -0.34), (60, -0.05)], reverse=True):
+        if n > 0 and len(pct) >= n:
+            avg = sum(pct[-n:]) / n
+            if avg < lim:
+                return (f"the last {n} real trades averaged {avg:+.2f}% a trade (the review line: under {lim:+.2f}% "
+                        f"after {n} trades)")
+    return ""
+
+
+def track_report():
+    """v6.0: 'python3 live_trader.py money track' - the practice and real signals so far (read-only)"""
+    try:
+        with open(TRACKF) as fh:
+            rows = list(csv.DictReader(fh))
+    except Exception:
+        rows = []
+    print(f"MONEY TRACK {VERSION} {now():%Y-%m-%d %H:%M} - data/live/money_track.csv ({len(rows)} lines)")
+    for mode, name in (("dry", "PRACTICE (no real orders)"), ("real", "REAL MONEY")):
+        R = [r for r in rows if r.get("mode") == mode]
+        if not R:
+            print(f"  {name}: nothing yet")
+            continue
+        T = [r for r in R if r.get("status") == "traded"]
+        n, won, avg, tot = track_stats(mode)
+        print(f"  {name}: {len({r['date'] for r in R})} days, {n} trades, {won} won, Rs{tot:+,.0f}" +
+              (f", avg {avg:+.2f}% a trade" if avg is not None else ""))
+        ex = {}
+        for r in T:
+            k = why_txt(r.get("exit_reason"))
+            ex[k] = ex.get(k, 0) + 1
+        if ex:
+            print("    exits: " + ", ".join(f"{k} {v}" for k, v in sorted(ex.items(), key=lambda z: -z[1])))
+        picks = [r for r in R if r.get("status") in ("traded", "not filled", "refused")]
+        print(f"    in at the 9:15 open: {len(T)} of {len(picks)} orders" + (
+            f" ({sum(1 for r in R if r.get('status') == 'refused')} refused by Angel One)" if mode == "real" else ""))
+        fv = [v for v in (fnum(r.get("fill_vs_open_pct")) for r in T) if v is not None]
+        if mode == "real" and fv:
+            print(f"    fills vs the 9:15 open: average {sum(fv) / len(fv):+.3f}% (+ = better)")
+        sv = [v for v in (fnum(r.get("exit_vs_plan_pct")) for r in T if "stop" in str(r.get("exit_reason")).lower())
+              if v is not None]
+        if sv:
+            print(f"    stop exits vs the stop price: average {sum(sv) / len(sv):+.3f}% (+ = better), worst {min(sv):+.3f}%")
+        sk = [r for r in R if r.get("status") == "skipped"]
+        if sk:
+            print(f"    passed over at 9:06: {len(sk)} (watch list "
+                  f"{sum(1 for r in sk if 'watch list' in str(r.get('notes')))}, price band "
+                  f"{sum(1 for r in sk if 'price limit' in str(r.get('notes')))}, other "
+                  f"{sum(1 for r in sk if 'watch list' not in str(r.get('notes')) and 'price limit' not in str(r.get('notes')))})")
+        for r in T[-8:]:
+            print(f"    {r['date']} {r.get('stock', ''):<12} in {r.get('entry', ''):>8} (open {r.get('open915', ''):>8}) "
+                  f"out {r.get('exit_px', ''):>8} {r.get('exit_time', ''):>8} {why_txt(r.get('exit_reason')):<16} "
+                  f"Rs{r.get('net_rs') or '0':>6} ({r.get('net_pct') or '':>6}%)")
+    print("  The 3-year test (Shield 3, 2 legs): 74% of trades won, about +0.39% a trade at Rs30k legs (about +0.3% at "
+          "Rs15k legs: higher charges). 30 trading days = about 24 trades, and anything from -6% to +23% of the account "
+          "is normal then - judge the fills and the exits, not the profit.")
 
 
 # ---------------------------------------------------------------- the order drill
@@ -4858,7 +5791,7 @@ def status():
                   f"{r.get('entry_avg', ''):>9} out {r.get('exit_avg', ''):>9} {r.get('exit_reason', ''):<22} "
                   f"Rs{r.get('net_rs') or '0':>7}")
     mm = money_mode(c)                                     # v5.7
-    print(f"  MONEY MODE (v5.9): {mm[0].upper()} - {mm[1]} | " + (
+    print(f"  MONEY MODE ({VERSION}): {mm[0].upper()} - {mm[1]} | " + (
           "two pots, Max+ and Shield 3 (see 'Pots' below)" if mn_pots(c) else
           f"growth {str(c.get('money_grow') or 'off').upper()}: "
           f"Rs{float(c.get('money_size') or 130000):,.0f} a trade, 2 half trades under "
@@ -4894,10 +5827,21 @@ def status():
                            f"alert (from {int(c.get('money_warn_n') or 20)} trades since 'money on')" if wd > 0 else
                            f"the last {int(c.get('money_warn_n') or 20)} trades - {int(c.get('money_warn_wins') or 10)} or "
                            f"fewer winners, or under -Rs{float(c.get('money_warn_loss') or 10000):,.0f} (the v5.7 rule)"))
-    for x in st_load(ds, "money").get("legs") or []:
-        print(f"    today {SIDE_TXT.get(x.get('side'), '?'):<5} {x.get('sym', ''):<12} {x.get('phase', ''):<9} "
-              f"{x.get('qty0') or x.get('qty_ordered', '')} in {x.get('entry_avg', '')} out {x.get('exit_avg', '')} "
-              f"{x.get('exit_reason', '') or x.get('note', '')}"[:150])
+    print(f"    v6.0: legs of at least Rs{mn_min_leg(c):,.0f} | day stop " + (f"{mn_daystop(c):g}% of the morning's money"
+          if mn_daystop(c) > 0 else "OFF") + " | exits: " + ("stop + target both at the exchange" if mn_dual(c) else
+          "the v5.9 swap at +1%") + " | review lines " + ("ON" if on_off(c, "money_review") else "OFF") +
+          " | NSE watch list skip " + ("ON" if on_off(c, "money_watch") else "OFF") + " | special-session skip " +
+          ("ON" if on_off(c, "money_special") else "OFF"))
+    n_, w_, a_, t_ = track_stats("dry")
+    if n_:
+        print(f"    practice so far: {n_} trades, {w_} won, Rs{t_:+,.0f}" + (f", avg {a_:+.2f}% a trade" if a_ is not None
+              else "") + " ('python3 live_trader.py money track' for more)")
+    MS = st_load(ds, "money")
+    for x in MS.get("legs") or []:
+        print(f"    today{' (practice)' if MS.get('mode') == 'dry' else ''} {SIDE_TXT.get(x.get('side'), '?'):<5} "
+              f"{x.get('sym', ''):<12} {x.get('phase', ''):<9} {x.get('qty0') or x.get('qty_ordered') or x.get('qty', '')} "
+              f"in {x.get('entry_avg') or x.get('entry', '')} out {x.get('exit_avg') or x.get('exit_px', '')} "
+              f"{x.get('exit_reason', '') or x.get('note', '')}"[:170])
     MJ = sj_load(MJOUR)
     if MJ:
         print(f"    money trades so far: {n_money()}, total Rs{money_net():+,.0f} after charges")
@@ -4999,7 +5943,7 @@ def check():
     print("  cheap stocks (v5.6): " + (f"Steady picks under Rs{mpx:g} at 9:06 are passed over" if mpx > 0 else
                                         "off - every pick can trade ('python3 live_trader.py minprice 20' switches it on)"))
     mm = money_mode(c)                                     # v5.7
-    print(f"  MONEY MODE (v5.9): {mm[0]} - {mm[1]}" + (" (Steady, the old pre-open trade and the 9:20 trade do not run)"
+    print(f"  MONEY MODE ({VERSION}): {mm[0]} - {mm[1]}" + (" (Steady, the old pre-open trade and the 9:20 trade do not run)"
                                                        if mm[0] != "off" else ""))
     if mn_pots(c):                                       # v5.9 pots
         print(pots_status(c).replace("    Pots (v5.9)", "  pots (v5.9)", 1))
@@ -5036,7 +5980,8 @@ def check():
                       ("preopen_drill.py", "pre-open drill 9:02 (stops once passed)")):
         print(f"  schedule - {name}: {'yes' if any(key in ln for ln in act) else 'no'}")
     for key, name in (("money_paper.py morning", "money AI 9:05 (the 9:06 list)"),        # v5.7
-                      ("money_paper.py evening", "money AI 19:20 (paper results, price bands)")):
+                      ("money_paper.py evening", "money AI 19:20 (paper results, price bands)"),
+                      ("live_trader.py morning", "morning checks 8:30 / 8:50 / 9:00 (v6.0)")):
         yes = any(key in ln for ln in act)
         ok = ok and (yes or mm[0] == "off")
         print(f"  schedule - {name}: " + ("yes" if yes else "NO" if mm[0] != "off" else "no (money mode is off)"))
@@ -5072,8 +6017,104 @@ def main(argv):
         os.replace(CFG + ".tmp", CFG)
         m, why = pre_mode(cfg(), latch=False)
         return say(f"LIVE: the pre-open trade is set to '{v}' -> {m.upper()}: {why}")
+    if mode == "setup60":                                   # v6.0: the agreed settings (the outside review) in one go
+        if os.path.exists(CFG) and not jread(CFG):
+            sys.exit("data/live/live.json is not readable - nothing changed")
+        if not cfg_set(money_pots="on", money_pots_split=0.0, money_pots_lev=1.0, money_pots_warn_loss_pct=15.0,
+                       money_daystop_pct=4.0, money_dual="on", money_watch="on", money_special="on", money_review="on",
+                       money_min_leg=10000.0, money_v60=f"{now():%Y-%m-%d %H:%M}"):
+            sys.exit("data/live/live.json is not readable - nothing changed")
+        pots_save(dict(done=f"{now():%Y-%m-%d}", reset=f"{now():%Y-%m-%d %H:%M}", hist=[]))
+        c = cfg()
+        m, why = money_mode(c)
+        return say(f"LIVE: v6.0 settings - money mode {m.upper()} ({why}); Shield 3 only (Max+ 0%), {pots_lev(c):g}x, legs "
+                   f"of at least Rs{mn_min_leg(c):,.0f}, day stop {mn_daystop(c):g}%, stop + target both at the exchange, "
+                   f"brake {mn_lossp(c):g}% + review lines, NSE watch list skipped, no trade the first day after a special "
+                   f"session - from the next trading day",
+                   short=f"{EM['ok']} Bot v6.0 set: Shield 3 only, {pots_lev(c):g}x, day stop {mn_daystop(c):g}%, stop + "
+                         f"target both at the exchange - money mode {m}")
     if mode == "money":                                     # v5.7
         v = (argv[2] if len(argv) > 2 else "").strip().lower()
+        if v == "track":                                    # v6.0
+            return track_report()
+        if v == "lev":                                      # v6.0
+            w = (argv[3] if len(argv) > 3 else "").strip().lower().rstrip("x")
+            try:
+                val = float(w)
+                good = 0.5 <= val <= 5.0
+            except ValueError:
+                good = False
+            if not good:
+                sys.exit("use: python3 live_trader.py money lev 1 (each pot's money x this, 0.5-5)")
+            if not cfg_set(money_pots_lev=val):
+                sys.exit("data/live/live.json is not readable - nothing changed")
+            return say(f"LIVE: money mode leverage {val:g}x - each pot trades its money x {val:g} (Rs30,000 -> about "
+                       f"Rs{30000 * val:,.0f} a day in 2 sells)" + (" | the review: more than 1x only once the practice "
+                                                                    "fills match the test" if val > 1 else "") +
+                       " - from the next trading day")
+        if v in ("daystop", "minleg"):                      # v6.0
+            w = (argv[3] if len(argv) > 3 else "").strip().lower().rstrip("%").replace(",", "")
+            try:
+                val = 0.0 if w == "off" else float(w)
+                good = val == 0.0 or ((0.5 <= val <= 20.0) if v == "daystop" else (1000.0 <= val <= 500000.0))
+            except ValueError:
+                good = False
+            if not good:
+                sys.exit("use: python3 live_trader.py money daystop 4 (% of the morning's money, 0.5-20) | money daystop "
+                         "off" if v == "daystop" else "use: python3 live_trader.py money minleg 10000 (rupees) | money "
+                                                      "minleg off")
+            if not cfg_set(**({"money_daystop_pct": val} if v == "daystop" else {"money_min_leg": val})):
+                sys.exit("data/live/live.json is not readable - nothing changed")
+            return say((("LIVE: money mode day stop " + (f"{val:g}% - every leg closes once the day is down {val:g}% of "
+                                                          f"the morning's money" if val > 0 else "OFF"))
+                        if v == "daystop" else ("LIVE: money mode smallest leg " + (
+                            f"Rs{val:,.0f} - a pot too small for 2 such legs trades 1" if val > 0 else "OFF")))
+                       + " - from the next trading day")
+        if v in ("dual", "watch", "review"):                # v6.0
+            w = (argv[3] if len(argv) > 3 else "").strip().lower()
+            if w not in ("on", "off"):
+                sys.exit(f"use: python3 live_trader.py money {v} on | money {v} off")
+            if not cfg_set(**{f"money_{v}": w}):
+                sys.exit("data/live/live.json is not readable - nothing changed")
+            txt = {"dual": ("stop + target BOTH at the exchange (the first to fill cancels the other)",
+                            "the v5.9 way: the stop is swapped for the target at +1% profit"),
+                   "watch": ("stocks on NSE's watch lists (GSM / ASM / ESM / insolvency) are passed over",
+                             "NSE's watch lists are not checked"),
+                   "review": ("the review lines are on (-0.65% / 15, -0.34% / 30, -0.05% / 60 real trades -> practice + "
+                              "alert)", "the review lines are off")}[v]
+            return say(f"LIVE: money mode {v} {w.upper()} - " + (txt[0] if w == "on" else txt[1]) +
+                       " - from the next trading day")
+        if v == "special":                                  # v6.0
+            w = (argv[3] if len(argv) > 3 else "").strip().lower()
+            c = cfg()
+            if w in ("on", "off"):
+                if not cfg_set(money_special=w):
+                    sys.exit("data/live/live.json is not readable - nothing changed")
+                return say(f"LIVE: money mode special-session skip {w.upper()}" + (
+                    " - no trade on the first trading day after a special session (Muhurat, weekend sessions)"
+                    if w == "on" else "") + " - from the next trading day")
+            if w == "add":
+                d = (argv[4] if len(argv) > 4 else "").strip()
+                try:
+                    datetime.strptime(d, "%Y-%m-%d")
+                except ValueError:
+                    sys.exit("use: python3 live_trader.py money special add 2027-11-07 (the special session's date)")
+                if not cfg_set(money_special_days=sorted({str(z) for z in (c.get("money_special_days") or [])} | {d})):
+                    sys.exit("data/live/live.json is not readable - nothing changed")
+                return say(f"LIVE: special session {d} added - money mode sits out the first trading day after it")
+            if w == "list":
+                ds = f"{now():%Y-%m-%d}"
+                k = get_kite()
+                k = k if kite_ok(k) else None
+                sp = special_days(ds, k, back=40)
+                print("special sessions in the last 40 days" + (" (Kite + known dates)" if k else " (known dates only: "
+                                                                 "Kite not logged in)") + ": " +
+                      (", ".join(f"{d} ({w2})" for d, w2 in sorted(sp.items())) or "none"))
+                print(f"known: {', '.join(sorted(SPECIAL))}; added: "
+                      f"{', '.join(str(z) for z in (c.get('money_special_days') or [])) or 'none'}")
+                print(f"today: {special_skip(c, ds, k) or 'no skip'}")
+                return None
+            sys.exit("use: python3 live_trader.py money special on | off | add 2027-11-07 | list")
         if v == "grow":
             w = (argv[3] if len(argv) > 3 else "").strip().lower()
             if w not in ("on", "off"):
@@ -5192,7 +6233,9 @@ def main(argv):
         if v not in ("off", "dry", "on"):
             sys.exit("use: python3 live_trader.py money off | dry | on | grow on | grow off | smart on | smart off | "
                      "target 3 | exit 14:00 | tom on | tom off | minpred 0.1 | minpred off | sai60 30000 | sai60 off | pots on | "
-                     "pots off | pots split 50 | pots reset")
+                     "pots off | pots split 50 | pots reset | lev 1 | daystop 4 | daystop off | dual on | dual off | track | "
+                     "watch on | watch off | special on | special off | special add 2027-11-07 | special list | "
+                     "minleg 10000 | review on | review off")
         kv = dict(money=v)
         if v != "off":
             kv["steady"] = "off"                            # Steady and money mode are never both on
@@ -5276,11 +6319,11 @@ def main(argv):
                                               f"instead)" if mp > 0 else "OFF - every pick can trade")
                    + " - from the next Steady day")
     fn = {"drill": drill, "live": live, "watchdog": lambda: live(watchdog=True), "close": close_run,
-          "status": status, "check": check}.get(mode)
+          "status": status, "check": check, "morning": morning_check}.get(mode)        # v6.0: morning
     if fn is None:
-        sys.exit("use: live | watchdog | close | check | drill | status | stop | start | pre off|dry|auto | "
-                 "steady off|dry|on | daystop <percent>|off | t920 on|off | minprice <rupees>|off | "
-                 "money off|dry|on | money grow on|off")
+        sys.exit("use: live | watchdog | close | check | drill | status | morning | setup60 | stop | start | "
+                 "pre off|dry|auto | steady off|dry|on | daystop <percent>|off | t920 on|off | minprice <rupees>|off | "
+                 "money off|dry|on | money grow on|off | money lev|daystop|dual|track|watch|special|minleg|review ...")
     again = False
     try:
         return fn()

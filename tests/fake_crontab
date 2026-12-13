@@ -1,0 +1,5 @@
+#!/bin/bash
+# a crontab like the real one: -l lists; '-' or a file installs (input read in full first)
+if [ "$1" = "-l" ]; then [ -f /tmp/fakecron.txt ] && cat /tmp/fakecron.txt && exit 0; echo "no crontab for root" >&2; exit 1; fi
+if [ "$1" = "-" ]; then T=$(mktemp); cat > "$T"; mv "$T" /tmp/fakecron.txt; exit 0; fi
+[ -f "$1" ] && cp "$1" /tmp/fakecron.txt
