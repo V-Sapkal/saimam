@@ -1,0 +1,20 @@
+# NEVER in this repo: keys, tokens, account configs, the server's address, trading data, logs
+.env
+*.env
+telegram.json
+angel_config*
+kite_config*
+kite_token*
+*token*
+*secret*
+*password*
+live.json
+data/
+logs/
+up/
+backups/
+__pycache__/
+*.pyc
+*.zip
+*.tgz
+*.pkl

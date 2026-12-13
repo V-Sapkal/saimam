@@ -1,0 +1,25 @@
+#OFF# 0 3 * * 1-5 cd /root/sai && if [ -f data/paper/STOP ]; then echo "$(date) skipped: STOP set from Telegram" >> logs/paper_live.log; else python3 paper_trader.py live >> logs/paper_live.log 2>&1; fi
+#PAUSED 35 3 * * 1-5 cd /root/sai && python3 spike_watch.py live >> logs/spike_watch.log 2>&1
+15 10 * * 1-5 cd /root/sai && python3 nse_fill.py --days 7 >> logs/nse_fill.log 2>&1; python3 kite_history.py --daily >> logs/kite_history_daily.log 2>&1
+* * * * * cd /root/sai && flock -n /tmp/tg_bot.lock python3 tg_bot.py >> logs/tg_bot.log 2>&1
+#PAUSED 50 3 * * 1-5 cd /root/sai && python3 depth_watch.py >> logs/depth_watch.log 2>&1
+#LIVEGUARD */10 3-9 * * 1-5 cd /root/sai && python3 combo_arena.py live >> logs/combo_arena.log 2>&1
+#OFF# 5 10 * * 1-5 cd /root/sai && python3 brain.py daily >> logs/brain.log 2>&1
+#OFF# 35 11 * * 1-5 cd /root/sai && python3 brain.py daily >> logs/brain.log 2>&1
+#OFF# 15 10 * * 1-5 cd /root/sai && python3 trio.py daily >> logs/trio.log 2>&1
+#OFF# 45 11 * * 1-5 cd /root/sai && python3 trio.py daily >> logs/trio.log 2>&1
+31 3 * * 1-5 cd /root/sai && /usr/bin/python3 live_trader.py live >> logs/live_trader.log 2>&1
+*/5 3-9 * * 1-5 cd /root/sai && /usr/bin/python3 live_trader.py watchdog >> logs/live_trader.log 2>&1
+42 9 * * 1-5 cd /root/sai && /usr/bin/python3 live_trader.py close >> logs/live_trader.log 2>&1
+25 3 * * 1-5 cd /root/sai && /usr/bin/python3 angel_session.py >> logs/angel_login.log 2>&1
+#OFF# 28 3 * * 1-5 cd /root/sai && python3 open_watch.py >> logs/open_watch.log 2>&1
+30 3 * * 1-5 cd /root/sai && python3 open_paper.py morning >> logs/open_paper.log 2>&1
+15 12 * * 1-5 cd /root/sai && nice -n 10 python3 open_paper.py evening >> logs/open_paper.log 2>&1
+32 3 * * 1-5 cd /root/sai && /usr/bin/python3 preopen_drill.py >> logs/preopen_drill.log 2>&1
+35 3 * * 1-5 cd /root/sai && python3 money_paper.py morning >> logs/money_paper.log 2>&1
+50 13 * * 1-5 cd /root/sai && nice -n 10 python3 money_paper.py evening >> logs/money_paper.log 2>&1
+1 3 * * 1-5 cd /root/sai && nice -n 10 python3 fo_paper.py morning >> logs/fo_paper.log 2>&1
+1-59/5 3-9 * * 1-5 cd /root/sai && nice -n 10 python3 fo_paper.py run >> logs/fo_paper.log 2>&1
+10 10 * * 1-5 cd /root/sai && nice -n 10 python3 fo_paper.py evening >> logs/fo_paper.log 2>&1
+52 3 * * 1-5 cd /root/sai && nice -n 10 python3 fo_ai.py advise >> logs/fo_ai.log 2>&1
+35 10 * * 1-5 cd /root/sai && nice -n 10 python3 fo_ai.py day >> logs/fo_ai.log 2>&1
