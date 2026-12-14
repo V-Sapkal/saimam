@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""sai_connector.py v2.1 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
+"""sai_connector.py v2.2 (2026-12-15) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
 VPS during a chat: live prices through the bot's own Kite login, the lab's checks and reports, the bot's day, logs and
 the server's health. It never places, changes or cancels an order, never logs in, never calls Angel One, never runs
 a command it is sent, never shows keys, tokens or addresses. Caddy (HTTPS) passes only https://<web name>/<secret>/...
 to it; everything else gets 404. Standard library only.
   serve          the server (systemd runs it as sai-connector.service); also serves data links (tool data_link):
-                 https://<web name>/dl/<link>/index.txt and /f/<path> - ml_data/*.csv and data/lab/** only, 1-6 h
+                 https://<web name>/dl/<link>/index.txt and /f/<path> - ml_data/*.csv and data/lab/** only, 1-6 h;
+                 v2.2: tool ticks - one stock second by second from tick_rec.py's recordings (Kite's live stream)
   install        set everything up (the paste block runs it): Caddy, the service, the web name, the checks
   url            print the private address to add in Claude (never paste it in a chat)
   status         is it running; web name; certificate
   selftest       start a copy on a spare port and talk MCP to it
   duckdns NAME   use NAME.duckdns.org as the web name (asks for the DuckDNS token here; never printed or kept)
   new-secret     a new secret: the old address stops working (run url again and update it in Claude)"""
+import glob
 import gzip
 import http.server
 import io
@@ -34,7 +36,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-VERSION = "2.1"
+VERSION = "2.2"
 SAI = os.environ.get("SAI", "/root/sai")
 sys.path.insert(0, SAI)
 CDIR = f"{SAI}/data/connector"
@@ -539,6 +541,13 @@ def t_server_health(a):
             L.append("kill switch data/live/STOP is ON")
     k = kite()
     L.append("Kite: " + ("logged in today (the bot's login)" if k is not None else "not logged in today"))
+    tf = glob.glob(f"{SAI}/data/lab/ticks/{now():%Y-%m-%d}/ticks_*.bin.gz")
+    if tf:
+        lw = max(os.path.getmtime(f) for f in tf)
+        L.append(f"tick recorder today: {len(tf)} hour files, {sum(os.path.getsize(f) for f in tf) / 2**20:,.0f} MB, "
+                 f"last written {datetime.fromtimestamp(lw, IST):%H:%M:%S}")
+    elif os.path.exists(f"{SAI}/tick_rec.py"):
+        L.append("tick recorder today: no files yet")
     with DL["lock"]:
         act = sum(1 for v in DL["tok"].values() if v > time.time())
     L.append(f"data links: {act} active; sent {DL['files']} files, {DL['bytes'] / 2**20:,.0f} MB since the start")
@@ -596,6 +605,40 @@ def t_data_link(a):
             f"({sum(x[1] for x in fl if not x[0].startswith('ml_data/')) / 2**20:.1f} MB)"), False
 
 
+def t_ticks(a):
+    sym = str(a.get("symbol") or "").upper().strip()
+    if not re.fullmatch(r"[A-Z0-9&_.\- ]{1,30}", sym):
+        return "symbol like TVSMOTOR (or NIFTY 50, NIFTY26DECFUT)", True
+    tm = re.compile(r"\d{1,2}:\d\d(:\d\d)?")
+    t1, t2 = str(a.get("from") or "").strip(), str(a.get("to") or "").strip()
+    if not tm.fullmatch(t1) or (t2 and not tm.fullmatch(t2)):
+        return "from / to like 09:30 or 09:30:15", True
+    ds = str(a.get("date") or now().strftime("%Y-%m-%d"))
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", ds):
+        return "date like 2026-12-15", True
+
+    def sec(x):
+        return sum(int(v) * m for v, m in zip((x.split(":") + ["0"])[:3], (3600, 60, 1)))
+    if t2 and not 0 < sec(t2) - sec(t1) <= 1800:
+        return "the window must be 1 s to 30 min (to after from)", True
+    try:
+        step = min(max(int(a.get("step") or 1), 1), 60)
+    except (TypeError, ValueError):
+        step = 1
+    span = (sec(t2) - sec(t1)) if t2 else 300
+    step = max(step, -(-span // 240))                               # at most 240 lines
+    if not os.path.exists(f"{SAI}/tick_rec.py"):
+        return "tick_rec.py is not installed on the VPS yet", True
+    cmd = [sys.executable, f"{SAI}/tick_rec.py", "show", sym, t1] + ([t2] if t2 else []) + ["--step", str(step),
+                                                                                           "--date", ds]
+    try:
+        r = subprocess.run(cmd, cwd=SAI, capture_output=True, text=True, timeout=120, env=dict(os.environ, SAI=SAI))
+    except subprocess.TimeoutExpired:
+        return "the recording took too long to read - try a shorter window", True
+    out = (r.stdout or "") + (("\n" + r.stderr[-500:]) if r.returncode else "")
+    return clean(out.strip())[:24000] or "no output", r.returncode != 0
+
+
 TOOLS = [
     ("market_now", "Live NSE prices now from Kite (the bot's own login, read-only): price, change, open/high/low, VWAP, "
                    "volume, waiting buyers vs sellers, top-5 depth, plus NIFTY 50, NIFTY BANK and INDIA VIX. Up to 25 "
@@ -627,6 +670,14 @@ TOOLS = [
      {"name": {"type": "string"}, "lines": {"type": "integer", "description": "5-300, default 60"}}, ["name"]),
     ("server_health", "The VPS now: load, memory, disk, running python jobs, when the main logs were last written, the "
                       "kill switch, whether Kite is logged in.", {}, []),
+    ("ticks", "Second by second from the tick recorder (Kite's live stream, saved by tick_rec.py): one stock, index or "
+              "future - price, high-low, quantity traded, last trade size, waiting buyers / sellers, best bid / ask with "
+              "their quantities and the top-5 book - for a window of up to 30 minutes, today or a past recorded day.",
+     {"symbol": {"type": "string", "description": "e.g. TVSMOTOR, NIFTY 50, NIFTY26DECFUT"},
+      "from": {"type": "string", "description": "HH:MM or HH:MM:SS (IST)"},
+      "to": {"type": "string", "description": "HH:MM or HH:MM:SS, at most 30 min after from (default 5 min)"},
+      "step": {"type": "integer", "description": "seconds a line, 1-60 (default 1)"},
+      "date": {"type": "string", "description": "YYYY-MM-DD, default today"}}, ["symbol", "from"]),
     ("data_link", "A private read-only download link (valid 1-6 hours, default 2) for the lab's data files - the saved "
                   "5-min candles (ml_data/*.csv) and the lab folder (recorder files, reports, simulator output) - so "
                   "Claude's cloud workspace can copy them and run simulations there. No other file can be downloaded.",
@@ -634,10 +685,11 @@ TOOLS = [
 ]
 FN = {"market_now": t_market_now, "check_stock": t_check_stock, "big_movers": t_big_movers, "recorder": t_recorder,
       "candles": t_candles, "lab_reports": t_lab_reports, "bot_today": t_bot_today, "bot_log": t_bot_log,
-      "server_health": t_server_health, "data_link": t_data_link}
+      "server_health": t_server_health, "data_link": t_data_link, "ticks": t_ticks}
 INSTRUCTIONS = ("Read-only view of the Sai trading bot's VPS (NSE intraday, practice mode). No tool can place, change or "
                 "cancel orders. Prices come from the bot's own Kite login; keep Kite calls few (the bots share its limits). "
-                "data_link gives a 1-6 hour read-only download link for the saved candles and the lab files.")
+                "data_link gives a 1-6 hour read-only download link for the saved candles and the lab files; ticks "
+                "shows one stock second by second from the tick recorder.")
 
 
 def tool_list():

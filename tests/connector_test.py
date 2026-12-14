@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import re
+import struct
 import time
 import urllib.error
 import urllib.request
@@ -70,7 +71,7 @@ def t_units(C):
        and not C.clash(T("2026-12-14 10:06:25"), 2.0) and not C.clash(T("2026-12-14 10:07:05"), 2.0))
     ok("gate: free on Saturday and after 15:31", not C.clash(T("2026-12-19 10:06:05"), 2.0)
        and not C.clash(T("2026-12-14 16:03:30"), 2.0))
-    ok("10 tools, all marked read-only", len(C.tool_list()) == 10 and all(t["annotations"]["readOnlyHint"]
+    ok("11 tools, all marked read-only", len(C.tool_list()) == 11 and all(t["annotations"]["readOnlyHint"]
                                                                           for t in C.tool_list()))
 
 
@@ -154,7 +155,7 @@ def t_mcp(port, spid):
     si = getattr(out["init"], "server_info", None) or getattr(out["init"], "serverInfo")
     pv = getattr(out["init"], "protocol_version", None) or getattr(out["init"], "protocolVersion")
     ok("MCP: the official client initializes", si.name == "sai-bot", str(pv))
-    ok("MCP: 10 tools listed (data_link too)", len(out["tools"]) == 10 and "data_link" in [t.name for t in out["tools"]],
+    ok("MCP: 11 tools listed (data_link, ticks too)", len(out["tools"]) == 11 and "ticks" in [t.name for t in out["tools"]],
        ", ".join(t.name for t in out["tools"]))
     res = {k: v for k, v in out.items() if isinstance(k, tuple)}
     g = lambda n, a: res[(n, json.dumps(a))]
@@ -271,6 +272,53 @@ def t_dl_expiry():
         ok("data link: works, then 404 once it has expired", st1 == 200 and st2 == 404, f"{st1} {st2}")
     finally:
         p.terminate()
+
+
+def call(port, name, args):
+    st, b = post(port, {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": args}})
+    r = json.loads(b)["result"]
+    return r["content"][0]["text"], r.get("isError", False)
+
+
+def t_ticks(port):
+    txt, err = call(port, "ticks", {"symbol": "SBIN", "from": "10:30"})
+    ok("ticks: says the recorder is not installed yet", err and "not installed" in txt, txt[:200])
+    shutil.copy(f"{TOOLS}/tick_rec.py", f"{SAI}/tick_rec.py")
+    import importlib
+    os.environ["SAI"] = SAI
+    sys.path.insert(0, TOOLS)
+    TR = importlib.import_module("tick_rec")
+    TR.TDIR = f"{SAI}/data/lab/ticks"
+    W = TR.Writer("2026-12-14")
+    t0 = datetime(2026, 12, 14, 10, 29, 50, tzinfo=IST).timestamp()
+
+    def pkt(tok, ltp, vol, tbq, tsq):
+        b = struct.pack(">I10I", tok, int(ltp * 100), 7, int(ltp * 100), vol, tbq, tsq, 1, 1, 1, 1)
+        b += struct.pack(">II", 0, 0) + struct.pack(">III", 0, 0, int(t0))
+        for k in range(10):
+            b += struct.pack(">IIHH", 100 + k, int((ltp - 0.05 + 0.1 * (k >= 5)) * 100), 3, 0)
+        return b
+    for i in range(80):
+        ps = [pkt(779521, 800 + i * 0.05, 1000 * i, 5000 + 10 * i, 4000)]
+        W.add(int((t0 + i * 0.5) * 1000), struct.pack(">H", 1) + b"".join(struct.pack(">H", len(p)) + p for p in ps))
+    W.close()
+    json.dump({"tokens": {"779521": "NSE:SBIN"}, "events": []}, open(f"{SAI}/data/lab/ticks/2026-12-14/meta.json", "w"))
+    txt, err = call(port, "ticks", {"symbol": "sbin", "from": "10:30:00", "to": "10:30:10"})
+    lines = [x for x in txt.splitlines() if re.match(r"\d\d:\d\d:\d\d ", x)]
+    ok("ticks: second-by-second lines with buyers/sellers and the book", not err and 9 <= len(lines) <= 11
+       and "buyers" in lines[0] and "book5" in lines[0], txt[:400])
+    txt, err = call(port, "ticks", {"symbol": "SBIN", "from": "10:30:00", "to": "10:30:30", "step": 10})
+    ok("ticks: 10-second steps", not err and len([x for x in txt.splitlines() if re.match(r"\d\d:\d\d:\d\d ", x)]) == 3,
+       txt[:300])
+    bad = [call(port, "ticks", a)[1] for a in ({"symbol": "SBIN; rm -rf /", "from": "10:30"},
+                                                {"symbol": "SBIN", "from": "10:30", "to": "11:30"},
+                                                {"symbol": "SBIN", "from": "1030"},
+                                                {"symbol": "SBIN", "from": "10:30", "date": "../../etc"})]
+    ok("ticks: bad symbol / too long a window / bad time / bad date are refused", all(bad), bad)
+    txt, err = call(port, "ticks", {"symbol": "TCS", "from": "10:30"})
+    ok("ticks: a stock not in the recording", "not in the" in txt, txt[:200])
+    txt, err = call(port, "server_health", {})
+    ok("server_health: shows the tick recorder's files", "tick recorder today: 1 hour files" in txt, txt[-400:])
 
 
 def t_rate(port):
@@ -390,6 +438,7 @@ def main():
         t_http(port)
         t_mcp(port, p.pid)
         t_dl(port)
+        t_ticks(port)
         t_rate(port)
     finally:
         p.terminate()
