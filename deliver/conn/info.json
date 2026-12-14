@@ -1,0 +1,15 @@
+{
+ "kit": "conn",
+ "files": {
+  "sai_connector.py": "2c9f8a1214bc"
+ },
+ "parts": 5,
+ "xz": 13472,
+ "all_md5": "1b9656c5",
+ "md5_1": "73eeaf83",
+ "md5_2": "c72d2ca1",
+ "md5_3": "33588137",
+ "md5_4": "e0161534",
+ "md5_5": "9645c6b3",
+ "run_bytes": 2267
+}

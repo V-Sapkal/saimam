@@ -49,6 +49,13 @@ KITS = {
                "ranking Saturday 11:00 IST")],
         checks=["/usr/bin/python3 lab_sim.py status", "/usr/bin/python3 lab_sim.py check RELIANCE 2026-12-11 10:40"],
         done="DONE - the live bot is not touched. First review 16:50 (or 19:50); the 3-year test 22:30."),
+    "conn": dict(
+        K="CN", title="the Sai bot connector (read-only)",
+        files=["tools/sai_connector.py"],
+        cron=[],
+        checks=["/usr/bin/python3 -u sai_connector.py install"],
+        checks_title="setting up HTTPS and the service (1-3 min)",
+        done="END - ALL SET above? Then run: python3 sai_connector.py url (keep it private). Else send me the lines."),
 }
 
 
@@ -131,7 +138,7 @@ def main(kit):
            "        shutil.copy2(n, f\"backups/{n[:-3]}_{st}.py\")\n"
            f"    os.replace(f\"up/{kit}/{{n}}\", n)\n"
            "    print(f\"INSTALLED {n} (sha {WANT[n]})\")\n"
-           "PY\n" + cron + "echo \"--- checks (read-only) ---\"\n" + checks + f"echo \"{k['done']}\"\n{K}RUN\n")
+           "PY\n" + cron + f"echo \"--- {k.get('checks_title', 'checks (read-only)')} ---\"\n" + checks + f"echo \"{k['done']}\"\n{K}RUN\n")
     open(f"{DL}/out_{K}_RUN.sh", "w").write(run)
     info["run_bytes"] = len(run.encode())
     json.dump(info, open(f"{DL}/info.json", "w"), indent=1)
