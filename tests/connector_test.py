@@ -220,7 +220,10 @@ def t_install():
                    f'if [[ "$*" == *sai-connector* ]] && [[ "$*" == *restart* || "$*" == *--now* ]] && [ ! -f /tmp/sct/svc_dead ]; then\n'
                    f'  pkill -f "sai_connector.py serve" 2>/dev/null; sleep 0.3\n  cd {SAI}\n'
                    f'  SAI={SAI} SC_PORT={port} {sys.executable} {SAI}/sai_connector.py serve </dev/null >/dev/null 2>&1 &\n'
-                   f'  sleep 0.8\nfi\nexit 0')
+                   f'  sleep 0.8\nfi\n'
+                   f'if [ "$1" = is-active ]; then if [ "$2" = caddy ] && [ -f /tmp/sct/caddy_dead ]; then echo failed; '
+                   f'else echo active; fi; fi\nexit 0')
+    w("journalctl", 'echo "Error: reading config file: open /etc/caddy/Caddyfile: permission denied"')
     env = dict(os.environ, SAI=SAI, SC_PORT=str(port), SC_ETC=f"{ROOT}/etc", SC_TEST_BASE=f"http://127.0.0.1:{port}",
                PATH=f"{fb}:{os.environ['PATH']}")
 
@@ -232,7 +235,7 @@ def t_install():
     def reset():
         subprocess.run(["pkill", "-f", "sai_connector.py serve"])
         shutil.rmtree(f"{ROOT}/etc", ignore_errors=True)
-        for f in ("ss_out.txt", "apt_fail", "svc_dead", "sys.log"):
+        for f in ("ss_out.txt", "apt_fail", "svc_dead", "caddy_dead", "sys.log"):
             if os.path.exists(f"{ROOT}/{f}"):
                 os.remove(f"{ROOT}/{f}")
         if os.path.exists(f"{fb}/caddy"):
@@ -250,6 +253,10 @@ def t_install():
        and "localhost {" in cf)
     ok("install: the service is capped (CPU 25%, 400 MB, nice 15, idle IO) and restarts",
        all(x in unit for x in ("CPUQuota=25%", "MemoryMax=400M", "Nice=15", "IOSchedulingClass=idle", "Restart=always")))
+    import grp
+    st = os.stat(f"{ROOT}/etc/caddy/Caddyfile")
+    ok("install: Caddyfile is root:caddy 640 (Caddy runs as user caddy and must read it)", oct(st.st_mode)[-3:] == "640"
+       and st.st_gid == grp.getgrnam("caddy").gr_gid, oct(st.st_mode))
     ok("install: the secret file is private (600) and never printed", oct(os.stat(f"{SAI}/data/connector/secret").st_mode)[-3:]
        == "600" and sec not in out)
     sl = open(f"{ROOT}/sys.log").read()
@@ -280,6 +287,11 @@ def t_install():
     os.remove(f"{SAI}/data/connector/host")
     out = run()
     ok("install: no web name pointing here -> NEED A WEB NAME", "NEED A WEB NAME" in out, out[-200:])
+    reset()
+    open(f"{ROOT}/caddy_dead", "w").write("1")
+    out = run()
+    ok("install: Caddy does not start -> PROBLEM with Caddy's own error line", "Caddy did not start" in out
+       and "permission denied" in out, out[-200:])
     reset()
     open(f"{ROOT}/svc_dead", "w").write("1")
     out = run()

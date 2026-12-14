@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sai_connector.py v2.0.1 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
+"""sai_connector.py v2.0.2 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
 VPS during a chat: live prices through the bot's own Kite login, the lab's checks and reports, the bot's day, logs and
 the server's health. It never places, changes or cancels an order, never logs in, never calls Angel One, never runs
 a command it is sent, never shows keys, tokens or addresses. Caddy (HTTPS) passes only https://<web name>/<secret>/...
@@ -32,7 +32,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 SAI = os.environ.get("SAI", "/root/sai")
 sys.path.insert(0, SAI)
 CDIR = f"{SAI}/data/connector"
@@ -845,6 +845,10 @@ def install():
         shutil.copy2(cf, cf + ".before_sai")
     os.replace(cf + ".new", cf)
     os.chmod(cf, 0o640)
+    try:
+        shutil.chown(cf, group="caddy")            # v2.0.2: Caddy runs as user caddy and must read this file
+    except (LookupError, OSError):
+        os.chmod(cf, 0o644)
     rc, t = sh(["ufw", "status"])
     if rc == 0 and "Status: active" in t:
         sh(["ufw", "allow", "80/tcp"])
@@ -861,6 +865,11 @@ def install():
     sh(["systemctl", "enable", "caddy"])
     sh(["systemctl", "restart", "caddy"])
     time.sleep(2)
+    rc, t = sh(["systemctl", "is-active", "caddy"])
+    if not t.strip() == "active":
+        rc, j = sh(["journalctl", "-u", "caddy", "-n", "20", "-o", "cat", "--no-pager"])
+        e = [x for x in j.splitlines() if "rror" in x][-1:]
+        return print("PROBLEM: Caddy did not start: " + clean(" ".join(e))[-250:] + " - send me these lines")
     loc = False
     for _ in range(10):
         try:
