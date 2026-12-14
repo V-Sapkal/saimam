@@ -38,6 +38,17 @@ KITS = {
                 "/usr/bin/python3 -c \"import os, lab_rec as L; os.makedirs(L.LAB, exist_ok=True); print('Nifty 200 list:', "
                 "len(L.nifty200()), 'stocks')\""],
         done="DONE - nothing in the live bot changed; the recorder starts at 8:35."),
+    "sim": dict(
+        K="SM", title="the lab simulator",
+        files=["tools/lab_sim.py"],
+        cron=[("lab_sim.py day", "20,50 11,14 * * 1-5 cd /root/sai && /usr/bin/python3 lab_sim.py day >> logs/lab_sim.log 2>&1",
+               "evening review 16:50 / 17:20 / 19:50 / 20:20 IST (once a day)"),
+              ("lab_sim.py history", "0 17 * * * cd /root/sai && /usr/bin/python3 lab_sim.py history >> logs/lab_sim.log 2>&1",
+               "3-year test 22:30 IST until done"),
+              ("lab_sim.py week", "30 5 * * 6 cd /root/sai && /usr/bin/python3 lab_sim.py week >> logs/lab_sim.log 2>&1",
+               "ranking Saturday 11:00 IST")],
+        checks=["/usr/bin/python3 lab_sim.py status", "/usr/bin/python3 lab_sim.py check RELIANCE 2026-12-11 10:40"],
+        done="DONE - the live bot is not touched. First review 16:50 (or 19:50); the 3-year test 22:30."),
 }
 
 
