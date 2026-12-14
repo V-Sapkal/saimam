@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sai_connector.py v2.0 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
+"""sai_connector.py v2.0.1 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
 VPS during a chat: live prices through the bot's own Kite login, the lab's checks and reports, the bot's day, logs and
 the server's health. It never places, changes or cancels an order, never logs in, never calls Angel One, never runs
 a command it is sent, never shows keys, tokens or addresses. Caddy (HTTPS) passes only https://<web name>/<secret>/...
@@ -32,7 +32,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-VERSION = "2.0"
+VERSION = "2.0.1"
 SAI = os.environ.get("SAI", "/root/sai")
 sys.path.insert(0, SAI)
 CDIR = f"{SAI}/data/connector"
@@ -708,6 +708,23 @@ def my_ips():
     return out
 
 
+def public_ips(name):
+    """v2.0.1: the name's addresses in public DNS (DNS over HTTPS) - /etc/hosts often maps a VPS's own name to
+    127.0.1.1"""
+    out = set()
+    for base in ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"):
+        for t in ("A", "AAAA"):
+            try:
+                req = urllib.request.Request(f"{base}?name={name}&type={t}", headers={"accept": "application/dns-json"})
+                d = json.loads(urllib.request.urlopen(req, timeout=8).read())
+                out |= {a.get("data") for a in d.get("Answer", []) if a.get("type") in (1, 28)}
+            except Exception:
+                pass
+        if out:
+            break
+    return out
+
+
 def web_name():
     """the server's own Hostinger name if it points here, else the DuckDNS name set up before"""
     h = socket.gethostname().split(".")[0]
@@ -721,8 +738,8 @@ def web_name():
         try:
             got = {a[4][0] for a in socket.getaddrinfo(c, 443)}
         except OSError:
-            continue
-        if got & mine:
+            got = set()
+        if got & mine or public_ips(c) & mine:
             return c
     return None
 
@@ -806,8 +823,8 @@ def install():
             return print(f"STOP: PORT BUSY - port {port.strip(': ')} is used by another program; nothing else changed")
     if not shutil.which("caddy"):
         print("installing Caddy (the web server that does HTTPS)...")
-        rc, t = sh("DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive "
-                   "apt-get install -y -qq caddy", timeout=900)
+        rc, t = sh("DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive "
+                   "apt-get -o DPkg::Lock::Timeout=300 install -y -qq caddy", timeout=900)
         if rc or not shutil.which("caddy"):
             return print("STOP: Caddy did not install: " + clean(t)[-300:])
     cf = f"{ETC}/caddy/Caddyfile"
