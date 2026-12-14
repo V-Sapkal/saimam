@@ -16,9 +16,10 @@ SIZE = 150_000
 TOPS = (50, 100, 200)
 
 
-def liquid(P, top, look=20):
+def liquid(P, top, look=20, rows=None):
     """[n, d] bool: in the top `top` by average turnover over the `look` days BEFORE each day (no look-ahead)"""
-    tv = np.nansum(np.asarray(P.C, np.float32) * np.asarray(P.V, np.float32), axis=2)        # Rs a day
+    rows = np.arange(len(P.syms)) if rows is None else rows
+    tv = np.nansum(np.asarray(P.C[rows], np.float32) * np.asarray(P.V[rows], np.float32), axis=2)        # Rs a day
     tv[tv == 0] = np.nan
     avg = np.full_like(tv, np.nan)
     cs = np.nancumsum(np.nan_to_num(tv), axis=1)
@@ -93,10 +94,11 @@ def main():
     mirror = sys.argv[1] if len(sys.argv) > 1 else "/home/claude/mirror"
     P = PN.load(mirror)
     stocks = np.array([k for k, s in enumerate(P.syms) if not any(x in s for x in ("BEES", "NIFTY", "ETF", "LIQUID"))])
-    liq_all, tv = liquid(P, max(TOPS))
-    keep = stocks[np.isin(stocks, np.where(liq_all.any(1))[0])]
+    liq_all, tv = liquid(P, max(TOPS), rows=stocks)
+    sel = liq_all.any(1)
+    keep = stocks[sel]
     P._O, P._H, P._L, P._C = (np.asarray(getattr(P, k)[keep], np.float64) for k in "OHLC")
-    liqs = {t: liquid(P, t)[0][keep] for t in TOPS}
+    liqs = {t: liquid(P, t, rows=stocks)[0][sel] for t in TOPS}
     split = int(len(P.days) * 0.6)
     hs = np.full(len(keep), 0.0003)                   # half-spread default 0.03%; replaced by measured spreads if given
     if len(sys.argv) > 2:
