@@ -2,12 +2,16 @@
 """catchup.py v1.0 (2026-12-14) - re-does a failed evening prep (the data for the next morning's 9:06 picks).
 Why: the 15:45 data job (nse_fill + kite_history) needs that day's Kite login; without it open_paper's 17:45 evening
 run makes nothing and the next morning has no 9:06 picks - each missed login cost 2 trading days (3-4 and 9-10 Dec).
-  evening  cron 18:15 / 20:00 / 21:00 / 22:00 IST Mon-Fri: tomorrow not ready (open_paper's ready.pkl) and no data job
+  evening  cron 18:45 / 19:45 / 20:45 / 21:45 IST Mon-Fri: tomorrow not ready (open_paper's ready.pkl) and no data job
            running -> Kite logged in: the same chain as the cron (nse_fill --days 7, kite_history --daily, nice
            open_paper evening, nice money_paper evening; each into its own log) - at most twice an evening - then one
            Telegram line; Kite not logged in: one Telegram line an evening asking for the login.
+  morning  cron 8:00 / 8:10 / 8:20 IST Mon-Fri: today not ready (yesterday had no Kite login) -> Kite logged in by
+           8:26: nse_fill --days 7 + nice open_paper evening (~29 min: nse_fill waits 0.34 s a stock for Kite's limit),
+           stopped at 8:58:30 if not done, so nothing heavy runs next to the bot from 9:00; not logged in at 8:00: one
+           Telegram line ("log in before 8:25 to save today's 9:06 picks").
   status   the last catch-ups (data/catchup/catchup_<date>.json)
-It never touches live_trader or its files, never runs between 8:15 and 16:15 on a weekday, one run at a time."""
+It never touches live_trader or its files, one run at a time; by hand only outside 8:15-16:15 on weekdays."""
 import datetime as dt
 import fcntl
 import glob
@@ -34,6 +38,7 @@ CHAIN = [("nse_fill", [PY, "nse_fill.py", "--days", "7"], "logs/nse_fill.log", 3
 MAX_RUNS = 2
 if os.environ.get("CU_LIMIT"):                                     # tests: short step limits
     CHAIN = [(n, c, lg, int(os.environ["CU_LIMIT"])) for n, c, lg, _ in CHAIN]
+MORNING = [c for c in CHAIN if c[0] in ("nse_fill", "open_paper")]
 
 
 def now():
@@ -140,10 +145,10 @@ def ssave(ds, S):
     os.replace(f"{CU}/catchup_{ds}.json.tmp", f"{CU}/catchup_{ds}.json")
 
 
-def run_chain(why, deadline=None):
+def run_chain(why, deadline=None, steps=None):
     """the cron's chain, step by step, each into its own log -> [(step, seconds, exit code or 'timeout')]"""
     out = []
-    for name, cmd, lg, limit in CHAIN:
+    for name, cmd, lg, limit in (steps or CHAIN):
         t0 = time.time()
         if deadline is not None:
             limit = min(limit, max(1, (deadline - now()).total_seconds()))
@@ -195,7 +200,7 @@ def evening():
         log(f"not ready for {want} (ready.pkl: {rd or 'nothing'}) and Kite is not logged in")
         if not S["alerts"]:
             tg(f"⚠️ Tomorrow's 9:06 picks need today's data, and Kite is not logged in. Please log in to Kite now "
-               f"(your usual login link) - the prep runs again at 20:00, 21:00 and 22:00.")
+               f"(your usual login link) - the prep runs again at 19:45, 20:45 and 21:45.")
             S["alerts"].append(f"{now():%H:%M:%S}")
             ssave(ds, S)
         return
@@ -211,6 +216,59 @@ def evening():
     else:
         txt = (f"⚠️ Catch-up ran but {dt.date.fromisoformat(want):%a %d %b} is still not ready "
                f"({', '.join(f'{n} {rc}' for n, s, rc in R['steps'])}) - send me the end of logs/open_paper.log.")
+    log(txt)
+    tg(txt)
+
+
+def morning():
+    t = now()
+    today = t.date()
+    ds = f"{today}"
+    if not trading(today):
+        return log(f"{ds}: weekend or NSE holiday")
+    if not "0755" <= f"{t:%H%M}" < "0830":
+        return log("the morning catch-up starts only 7:55-8:30")
+    rd = ready_day()
+    if rd == ds:
+        return log(f"ready for {ds} - nothing to do")
+    b = busy()
+    if b:
+        return log(f"{b} is running - not now")
+    os.makedirs(CU, exist_ok=True)
+    lk = open(f"{CU}/.lock", "w")
+    try:
+        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return log("a catch-up is already running")
+    S = sload(ds)
+    if any(r.get("mode") == "morning" for r in S["runs"]):
+        return log("the morning catch-up ran already today")
+    if not kite_ok():
+        log(f"not ready for {ds} (ready.pkl: {rd or 'nothing'}) and Kite is not logged in")
+        if not S["alerts"]:
+            tg(f"\u26A0\uFE0F Today's 9:06 picks need yesterday's data, which is missing (no Kite login yesterday). Log in to "
+               f"Kite before 8:25 and I can still make it before 9:00 (it takes about 30 minutes).")
+            S["alerts"].append(f"{now():%H:%M:%S}")
+            ssave(ds, S)
+        return
+    if f"{now():%H%M}" > "0826":
+        log("Kite is logged in but it is past 8:26 - not enough time before 9:00 (about 30 minutes needed)")
+        if S["alerts"]:
+            tg("Too late for this morning's catch-up (it needs about 30 minutes before 9:00) - no 9:06 picks today. "
+               "Tonight's prep makes tomorrow ready.")
+            S["alerts"].append(f"{now():%H:%M:%S} late")
+            ssave(ds, S)
+        return
+    log(f"not ready for {ds} (ready.pkl: {rd or 'nothing'}), Kite logged in - the morning chain, stopped at 8:58:30")
+    R = {"mode": "morning", "start": f"{now():%H:%M:%S}", "before": rd}
+    S["runs"].append(R)
+    ssave(ds, S)
+    R["steps"] = run_chain("morning", deadline=now().replace(hour=8, minute=58, second=30, microsecond=0), steps=MORNING)
+    R["end"], R["after"] = f"{now():%H:%M:%S}", ready_day()
+    ssave(ds, S)
+    txt = ("\u2705 Morning catch-up done: today's data is ready - the 9:06 picks can run." if R["after"] == ds else
+           "\u26A0\uFE0F The morning catch-up could not finish before 9:00 (" +
+           ", ".join(f"{n} {rc}" for n, s, rc in R["steps"]) + ") - no 9:06 picks today; tonight's prep runs as usual.")
     log(txt)
     tg(txt)
 
@@ -231,10 +289,12 @@ def status():
 def main(argv):
     cmd = argv[0] if argv else "status"
     t = now()
-    if cmd != "status" and t.weekday() < 5 and "0815" <= f"{t:%H%M}" < "1615":
+    if cmd == "evening" and t.weekday() < 5 and "0815" <= f"{t:%H%M}" < "1615":
         sys.exit("NOT NOW - 8:15-16:15 on a weekday (the bot's hours). Nothing done.")
     if cmd == "evening":
         evening()
+    elif cmd == "morning":
+        morning()
     else:
         status()
 

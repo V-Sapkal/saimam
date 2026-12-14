@@ -1,0 +1,15 @@
+{
+ "kit": "lab",
+ "files": {
+  "lab_rec.py": "3d3a6339b260",
+  "catchup.py": "99f9373064cc"
+ },
+ "parts": 4,
+ "xz": 10152,
+ "all_md5": "338d6cb7",
+ "md5_1": "0eb48af9",
+ "md5_2": "0e1e382c",
+ "md5_3": "b843c173",
+ "md5_4": "384762da",
+ "run_bytes": 3873
+}

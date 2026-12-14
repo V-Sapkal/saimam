@@ -25,6 +25,19 @@ KITS = {
                 "/usr/bin/python3 -c \"import dual_test; print('dual_test.py ready - runs only with: python3 dual_test.py "
                 "yes')\""],
         done="DONE - nothing in the live bot changed."),
+    "lab": dict(
+        K="LB", title="the live lab recorder + the data catch-up",
+        files=["tools/lab_rec.py", "tools/catchup.py"],
+        cron=[("lab_rec.py run", "5,35 3-9 * * 1-5 cd /root/sai && /usr/bin/python3 lab_rec.py run >> logs/lab_rec.log 2>&1",
+               "the live lab recorder (8:35-15:30 IST Mon-Fri)"),
+              ("catchup.py evening", "15 13-16 * * 1-5 cd /root/sai && /usr/bin/python3 catchup.py evening >> logs/catchup.log 2>&1",
+               "the evening catch-up (18:45, 19:45, 20:45, 21:45 IST)"),
+              ("catchup.py morning", "30,40,50 2 * * 1-5 cd /root/sai && /usr/bin/python3 catchup.py morning >> logs/catchup.log 2>&1",
+               "the morning catch-up (8:00, 8:10, 8:20 IST)")],
+        checks=["/usr/bin/python3 catchup.py status",
+                "/usr/bin/python3 -c \"import os, lab_rec as L; os.makedirs(L.LAB, exist_ok=True); print('Nifty 200 list:', "
+                "len(L.nifty200()), 'stocks')\""],
+        done="DONE - nothing in the live bot changed; the recorder starts at 8:35."),
 }
 
 

@@ -152,6 +152,49 @@ def main():
     print("PASS catchup (7 cases)")
 
 
+def main_morning():
+    srv, got = tg_server()
+    # M1 already ready -> nothing
+    fresh(ready="2026-12-15")
+    rc, out = run("2026-12-15T08:00:00", srv, "morning")
+    ok("ready for 2026-12-15 - nothing to do" in out and not calls() and not got, f"M1 {out}")
+    # M2 not ready, no Kite at 8:00 -> one alert; 8:10 no second alert
+    fresh(ready="2026-12-14")
+    run("2026-12-15T08:00:00", srv, "morning")
+    rc, out = run("2026-12-15T08:10:00", srv, "morning")
+    ok(len(got) == 1 and "before 8:25" in urllib_unquote(got[0]) and not calls(), f"M2 {got} {out}")
+    # M3 logged in at 8:10 -> nse_fill + open_paper only, ready, one success line; never twice a morning
+    got.clear()
+    open(f"{ROOT}/kite_ok", "w").write("1")
+    open(f"{ROOT}/make_ready", "w").write("2026-12-15")
+    os.remove(f"{ROOT}/data/openpaper/ready.pkl")
+    rc, out = run("2026-12-15T08:10:00", srv, "morning")
+    ok(calls() == ["nse_fill.py --days 7", "open_paper.py evening"], f"M3 chain {calls()} {out}")
+    ok(len(got) == 1 and "Morning catch-up done" in urllib_unquote(got[0]), f"M3 tg {got}")
+    os.remove(f"{ROOT}/data/openpaper/ready.pkl")
+    rc, out = run("2026-12-15T08:20:00", srv, "morning")
+    ok("ran already today" in out and len(calls()) == 2, f"M3b {out}")
+    # M4 logged in only at 8:28 -> too late, says so (after the 8:00 alert)
+    fresh(ready="2026-12-14")
+    got.clear()
+    run("2026-12-15T08:00:00", srv, "morning")
+    open(f"{ROOT}/kite_ok", "w").write("1")
+    rc, out = run("2026-12-15T08:28:00", srv, "morning")
+    ok(not calls() and len(got) == 2 and "Too late" in urllib_unquote(got[1]), f"M4 {got} {out}")
+    # M5 a step past its limit -> stopped, no open_paper, says it could not finish
+    fresh(ready="2026-12-14")
+    got.clear()
+    open(f"{ROOT}/kite_ok", "w").write("1")
+    open(f"{ROOT}/slow_nse_fill.py", "w").write("30")
+    rc, out = run("2026-12-15T08:10:00", srv, "morning", env={"CU_LIMIT": "3"})
+    ok(calls() == ["nse_fill.py --days 7"] and "could not finish before 9:00" in urllib_unquote(got[0]), f"M5 {calls()} {got}")
+    # M6 outside 7:55-8:30, the weekend
+    for when, want in (("2026-12-15T08:31:00", "starts only 7:55-8:30"), ("2026-12-19T08:10:00", "weekend")):
+        rc, out = run(when, srv, "morning")
+        ok(want in out, f"M6 {when} {out}")
+    print("PASS catchup morning (6 cases)")
+
+
 def urllib_unquote(s):
     import urllib.parse
     return urllib.parse.unquote_plus(s)
@@ -160,6 +203,7 @@ def urllib_unquote(s):
 if __name__ == "__main__":
     try:
         main()
+        main_morning()
     except AssertionError as e:
         print(f"FAIL catchup: {e}")
         sys.exit(1)
