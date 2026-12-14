@@ -80,6 +80,30 @@ def paper(df, f, ycol, k=3, sign=1):
     return rs
 
 
+def morning(df):
+    """the book at the 9:30 snapshot -> the price from the next snapshot (entry) to the last one up to 15:10 (exit)"""
+    tt = pd.to_datetime(df["t"].astype(str))
+    mins = tt.dt.hour * 60 + tt.dt.minute
+    d930 = df[(mins >= 9 * 60 + 30) & (mins < 9 * 60 + 32)].set_index("sym")
+    ent = df[(mins >= 9 * 60 + 33) & (mins < 9 * 60 + 35)].set_index("sym").ltp
+    ex = df[mins <= 15 * 60 + 10].sort_values("t").groupby("sym").ltp.last()
+    x = pd.DataFrame({"imb": d930.imb, "imb5": d930.imb5, "vg": d930.vwap_gap, "hs": d930.hs,
+                      "fwd": ex / ent - 1}).dropna(subset=["imb", "fwd"])
+    if len(x) < 30:
+        return
+    ic = x.imb.rank().corr(x.fwd.rank())
+    q = pd.qcut(x.imb.rank(method="first"), 5, labels=False)
+    by = x.groupby(q).fwd.mean() * 100
+    cost = PN.charges(SIZE, SIZE) / SIZE + 2 * x.hs.fillna(0.0005)
+    lng = x.nlargest(5, "imb")
+    sht = x.nsmallest(5, "imb")
+    pnl = np.r_[(lng.fwd - cost[lng.index]).values, (-sht.fwd - cost[sht.index]).values] * SIZE
+    print(f"  9:30 book -> 9:33..15:10: {len(x)} stocks, rank IC {ic:+.3f}; by fifths of the buyers/sellers ratio "
+          f"(sellers-heavy .. buyers-heavy): " + " ".join(f"{v:+.2f}%" for v in by.values))
+    print(f"  paper: long the 5 most buyer-heavy + short the 5 most seller-heavy at 9:33, out 15:10: "
+          f"net Rs{pnl.sum():+,.0f} on 10 trades of Rs{SIZE:,} (Rs{pnl.mean():+,.0f} each)")
+
+
 def main():
     mirror = sys.argv[1] if len(sys.argv) > 1 else "/home/claude/mirror"
     files = sorted(glob.glob(f"{mirror}/data/lab/rec_*.csv.gz"))
@@ -95,6 +119,7 @@ def main():
             tab = ic_table(df, fcols, y)
             print(f"  rank IC with the next {y[1:]} min: " + ", ".join(f"{k} {v[0]:+.3f} (t {v[1]:+.1f})" for k, v in
                                                                   sorted(tab.items(), key=lambda z: -abs(z[1][1]))))
+        morning(df)
         for fc in ("imb", "d_imb", "vwap_gap", "r15"):
             for sign in (+1, -1):
                 for y in ("f15", "f30"):
