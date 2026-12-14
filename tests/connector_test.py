@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import re
 import time
 import urllib.error
 import urllib.request
@@ -69,12 +70,13 @@ def t_units(C):
        and not C.clash(T("2026-12-14 10:06:25"), 2.0) and not C.clash(T("2026-12-14 10:07:05"), 2.0))
     ok("gate: free on Saturday and after 15:31", not C.clash(T("2026-12-19 10:06:05"), 2.0)
        and not C.clash(T("2026-12-14 16:03:30"), 2.0))
-    ok("9 tools, all marked read-only", len(C.tool_list()) == 9 and all(t["annotations"]["readOnlyHint"]
-                                                                        for t in C.tool_list()))
+    ok("10 tools, all marked read-only", len(C.tool_list()) == 10 and all(t["annotations"]["readOnlyHint"]
+                                                                          for t in C.tool_list()))
 
 
-def start_server(port, now="2026-12-14 10:42:00"):
-    env = dict(os.environ, SAI=SAI, SC_PORT=str(port), SC_NOW=now + ":00"[:0], LS_NOW=now[:16], LS_OFFLINE="1")
+def start_server(port, now="2026-12-14 10:42:00", **extra):
+    env = dict(os.environ, SAI=SAI, SC_PORT=str(port), SC_NOW=now + ":00"[:0], LS_NOW=now[:16], LS_OFFLINE="1",
+               SC_TEST_BASE=f"http://127.0.0.1:{port}", **extra)
     env["SC_NOW"] = now
     p = subprocess.Popen([sys.executable, f"{SAI}/sai_connector.py", "serve"], env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
@@ -152,7 +154,8 @@ def t_mcp(port, spid):
     si = getattr(out["init"], "server_info", None) or getattr(out["init"], "serverInfo")
     pv = getattr(out["init"], "protocol_version", None) or getattr(out["init"], "protocolVersion")
     ok("MCP: the official client initializes", si.name == "sai-bot", str(pv))
-    ok("MCP: 9 tools listed", len(out["tools"]) == 9, ", ".join(t.name for t in out["tools"]))
+    ok("MCP: 10 tools listed (data_link too)", len(out["tools"]) == 10 and "data_link" in [t.name for t in out["tools"]],
+       ", ".join(t.name for t in out["tools"]))
     res = {k: v for k, v in out.items() if isinstance(k, tuple)}
     g = lambda n, a: res[(n, json.dumps(a))]
     e, t = g("market_now", {"symbols": "SBIN, RELIANCE"})
@@ -197,6 +200,77 @@ def t_mcp(port, spid):
     gaps = [b - a for a, b in zip(ts, ts[1:])]
     ok("Kite: the connector's own calls at least 1.1 s apart", len(ts) >= 2 and all(g_ >= 1.05 for g_ in gaps),
        f"{len(ts)} calls, gaps {[round(x, 2) for x in gaps]}")
+
+
+def get(u, hdr=None):
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(u, headers=hdr or {}), timeout=30)
+        return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def dl_link(port, hours=2):
+    st, b = post(port, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "data_link",
+                                                                                      "arguments": {"hours": hours}}})
+    txt = json.loads(b)["result"]["content"][0]["text"]
+    m = re.search(r"(http://127\.0\.0\.1:\d+/dl/[A-Za-z0-9_-]+/)", txt)
+    return txt, (m.group(1) if m else "")
+
+
+def t_dl(port):
+    txt, link = dl_link(port)
+    ok("data_link: a private link, valid 2 h, with the file counts", link and "valid 2 h" in txt and "candle files" in txt
+       and CF.SECRET not in txt, txt[:300])
+    st, b = get(link + "index.txt")
+    paths = [ln.split("\t")[0] for ln in b.decode().splitlines()]
+    ok("data link: the index lists only ml_data/*.csv and data/lab files", st == 200 and "ml_data/SBIN.csv" in paths
+       and "data/lab/pre_2026-12-14.txt" in paths and all(p.startswith(("ml_data/", "data/lab/")) for p in paths), str(paths[:6]))
+    raw = open(f"{SAI}/ml_data/SBIN.csv", "rb").read()
+    st, b = get(link + "f/ml_data/SBIN.csv")
+    ok("data link: a candle file, byte for byte", st == 200 and b == raw, f"{st} {len(b)} of {len(raw)}")
+    st, b = get(link + "f/ml_data/SBIN.csv", {"Range": "bytes=-1000"})
+    ok("data link: Range (the last 1000 bytes) -> 206", st == 206 and b == raw[-1000:])
+    st, b = get(link + "f/ml_data/SBIN.csv", {"Range": "bytes=100-199"})
+    ok("data link: Range 100-199 -> 206, 100 bytes", st == 206 and b == raw[100:200])
+    st, b = get(link + "f/ml_data/SBIN.csv", {"Range": f"bytes={len(raw) + 5}-"})
+    ok("data link: a range past the end -> 416", st == 416)
+    st, b = get(link + "f/data/lab/pre_2026-12-14.txt")
+    ok("data link: a lab report", st == 200 and b.startswith(b"PRE-OPEN"))
+    bad = ["f/telegram.json", "f/data/connector/secret", "f/data/live/live.json", "f/ml_data/../telegram.json",
+           "f/ml_data/%2e%2e/telegram.json", "f/data/lab/../../telegram.json", "f/data/lab/%2e%2e/%2e%2e/telegram.json",
+           "f//etc/passwd", "f/ml_data//SBIN.csv", "f/kite_auth.py", "f/data/lab/../connector/secret", "f/logs/live_trader.log",
+           "f/ml_data/SBIN.py", "index.json", "", "f/", "f/data/money/picks_2026-12-14.json"]
+    codes = [get(link + x)[0] for x in bad]
+    ok("data link: nothing else (secret, Telegram, settings, logs, path tricks) -> 404", all(c == 404 for c in codes),
+       str(codes))
+    os.symlink(f"{SAI}/telegram.json", f"{SAI}/data/lab/evil.txt")
+    st, b = get(link + "f/data/lab/evil.txt")
+    os.remove(f"{SAI}/data/lab/evil.txt")
+    ok("data link: a link file pointing out of the lab folder -> 404", st == 404 and b"token" not in b)
+    st, b = get(link.replace("/dl/", "/dl/x") + "index.txt")
+    ok("data link: a wrong link -> 404", st == 404)
+    st, b = get(f"http://127.0.0.1:{port}/dl/")
+    ok("data link: no link at all -> 404", st == 404)
+    for _ in range(70):
+        get(link + "f/data/lab/pre_2026-12-14.txt")
+    st, b = post(port, {"jsonrpc": "2.0", "id": 9, "method": "ping"})
+    ok("data link: downloads do not use up the 60-a-minute MCP limit", st == 200)
+    txt, l2 = dl_link(port, hours=99)
+    ok("data_link: hours capped at 6", "valid 6 h" in txt, txt[:80])
+
+
+def t_dl_expiry():
+    port = free_port()
+    p = start_server(port, SC_DL_SECONDS="1")
+    try:
+        txt, link = dl_link(port)
+        st1 = get(link + "index.txt")[0]
+        time.sleep(1.5)
+        st2 = get(link + "index.txt")[0]
+        ok("data link: works, then 404 once it has expired", st1 == 200 and st2 == 404, f"{st1} {st2}")
+    finally:
+        p.terminate()
 
 
 def t_rate(port):
@@ -249,8 +323,8 @@ def t_install():
     unit = open(f"{ROOT}/etc/systemd/system/sai-connector.service").read() if os.path.exists(
         f"{ROOT}/etc/systemd/system/sai-connector.service") else ""
     ok("install: fresh -> ALL SET", "ALL SET" in out and "secret: made" in out and "self-test: OK" in out, out)
-    ok("install: Caddy only forwards /<secret>/*, everything else 404", f"handle /{sec}/*" in cf and "respond 404" in cf
-       and "localhost {" in cf)
+    ok("install: Caddy only forwards /<secret>/* and /dl/*, everything else 404", f"handle /{sec}/*" in cf
+       and "respond 404" in cf and "localhost {" in cf and "handle /dl/*" in cf and "encode zstd gzip" in cf)
     ok("install: the service is capped (CPU 25%, 400 MB, nice 15, idle IO) and restarts",
        all(x in unit for x in ("CPUQuota=25%", "MemoryMax=400M", "Nice=15", "IOSchedulingClass=idle", "Restart=always")))
     import grp
@@ -315,9 +389,11 @@ def main():
     try:
         t_http(port)
         t_mcp(port, p.pid)
+        t_dl(port)
         t_rate(port)
     finally:
         p.terminate()
+    t_dl_expiry()
     t_install()
     bad = [n for n, g in RES if not g]
     print(f"\n{len(RES) - len(bad)} of {len(RES)} passed" + (f"; FAILED: {bad}" if bad else ""))

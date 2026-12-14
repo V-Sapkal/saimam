@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""sai_connector.py v2.0.2 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
+"""sai_connector.py v2.1 (2026-12-14) - the Sai bot connector: a small READ-ONLY MCP server, so Claude can look at the
 VPS during a chat: live prices through the bot's own Kite login, the lab's checks and reports, the bot's day, logs and
 the server's health. It never places, changes or cancels an order, never logs in, never calls Angel One, never runs
 a command it is sent, never shows keys, tokens or addresses. Caddy (HTTPS) passes only https://<web name>/<secret>/...
 to it; everything else gets 404. Standard library only.
-  serve          the server (systemd runs it as sai-connector.service)
+  serve          the server (systemd runs it as sai-connector.service); also serves data links (tool data_link):
+                 https://<web name>/dl/<link>/index.txt and /f/<path> - ml_data/*.csv and data/lab/** only, 1-6 h
   install        set everything up (the paste block runs it): Caddy, the service, the web name, the checks
   url            print the private address to add in Claude (never paste it in a chat)
   status         is it running; web name; certificate
@@ -27,12 +28,13 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-VERSION = "2.0.2"
+VERSION = "2.1"
 SAI = os.environ.get("SAI", "/root/sai")
 sys.path.insert(0, SAI)
 CDIR = f"{SAI}/data/connector"
@@ -51,6 +53,10 @@ MASKS = (re.compile(r"eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]+)*"),              
 JOBS = ("nse_fill.py", "kite_history.py")
 REC_SLOTS = [(9, 7, 30), (9, 8, 30), (9, 30, 20)] + [(h, m, 30) for h in range(9, 16) for m in range(0, 60) if m % 5 in (3, 8)]
 STARTED = time.time()
+# v2.1 data links: short-lived read-only download links for ml_data/*.csv and data/lab/** (Claude's cloud copies them)
+DL = {"tok": {}, "lock": threading.Lock(), "sem": threading.BoundedSemaphore(6), "host": None, "files": 0, "bytes": 0}
+DL_PATH = re.compile(r"^(ml_data/[A-Za-z0-9&_.-]+\.csv|data/lab/[A-Za-z0-9&_.-]+(/[A-Za-z0-9&_.-]+){0,3})$")
+DL_EXT = (".csv", ".gz", ".txt", ".json", ".npz")
 
 
 # ---------------------------------------------------------------- helpers
@@ -533,8 +539,61 @@ def t_server_health(a):
             L.append("kill switch data/live/STOP is ON")
     k = kite()
     L.append("Kite: " + ("logged in today (the bot's login)" if k is not None else "not logged in today"))
+    with DL["lock"]:
+        act = sum(1 for v in DL["tok"].values() if v > time.time())
+    L.append(f"data links: {act} active; sent {DL['files']} files, {DL['bytes'] / 2**20:,.0f} MB since the start")
     L.append(f"connector v{VERSION}, up {(time.time() - STARTED) / 3600:.1f} h")
     return clean("\n".join(L)), False
+
+
+def dl_files():
+    """the only files a data link gives: ml_data/*.csv and data/lab/** (reports, recorder, simulator output)"""
+    out = []
+    for base, deep in (("ml_data", False), ("data/lab", True)):
+        for dp, dns, fns in os.walk(f"{SAI}/{base}"):
+            if not deep:
+                dns[:] = []
+            rel = os.path.relpath(dp, SAI)
+            for fn in fns:
+                rp = f"{rel}/{fn}"
+                if DL_PATH.match(rp) and rp.endswith(DL_EXT) and ".." not in rp:
+                    try:
+                        st = os.stat(f"{SAI}/{rp}")
+                    except OSError:
+                        continue
+                    out.append((rp, st.st_size, int(st.st_mtime)))
+    return sorted(out)
+
+
+def t_data_link(a):
+    try:
+        hrs = min(max(int(a.get("hours") or 2), 1), 6)
+    except (TypeError, ValueError):
+        hrs = 2
+    base = os.environ.get("SC_TEST_BASE")                                  # rehearsals only
+    if not base:
+        if not DL["host"]:
+            DL["host"] = web_name()
+        if not DL["host"]:
+            return "no web name for this server - no link made", True
+        base = f"https://{DL['host']}"
+    secs = int(os.environ.get("SC_DL_SECONDS") or hrs * 3600)            # SC_DL_SECONDS: tests only
+    fl = dl_files()
+    tok = secrets.token_urlsafe(24)
+    t = time.time()
+    with DL["lock"]:
+        for k in [k for k, v in DL["tok"].items() if v < t]:
+            del DL["tok"][k]
+        while len(DL["tok"]) >= 5:
+            del DL["tok"][min(DL["tok"], key=DL["tok"].get)]
+        DL["tok"][tok] = t + secs
+    ml = [x for x in fl if x[0].startswith("ml_data/")]
+    u = f"{base}/dl/{tok}/"
+    return (f"DATA LINK - read-only, valid {hrs} h (until {datetime.fromtimestamp(t + secs, IST):%H:%M} IST); "
+            f"keep it private:\n{u}\nindex: {u}index.txt (path, bytes, modified epoch - one file a line)\n"
+            f"a file: {u}f/<path> (Range requests work; zstd/gzip when asked)\n"
+            f"{len(ml)} candle files ({sum(x[1] for x in ml) / 2**30:.2f} GB), {len(fl) - len(ml)} lab files "
+            f"({sum(x[1] for x in fl if not x[0].startswith('ml_data/')) / 2**20:.1f} MB)"), False
 
 
 TOOLS = [
@@ -568,12 +627,17 @@ TOOLS = [
      {"name": {"type": "string"}, "lines": {"type": "integer", "description": "5-300, default 60"}}, ["name"]),
     ("server_health", "The VPS now: load, memory, disk, running python jobs, when the main logs were last written, the "
                       "kill switch, whether Kite is logged in.", {}, []),
+    ("data_link", "A private read-only download link (valid 1-6 hours, default 2) for the lab's data files - the saved "
+                  "5-min candles (ml_data/*.csv) and the lab folder (recorder files, reports, simulator output) - so "
+                  "Claude's cloud workspace can copy them and run simulations there. No other file can be downloaded.",
+     {"hours": {"type": "integer", "description": "1-6, default 2"}}, []),
 ]
 FN = {"market_now": t_market_now, "check_stock": t_check_stock, "big_movers": t_big_movers, "recorder": t_recorder,
       "candles": t_candles, "lab_reports": t_lab_reports, "bot_today": t_bot_today, "bot_log": t_bot_log,
-      "server_health": t_server_health}
+      "server_health": t_server_health, "data_link": t_data_link}
 INSTRUCTIONS = ("Read-only view of the Sai trading bot's VPS (NSE intraday, practice mode). No tool can place, change or "
-                "cancel orders. Prices come from the bot's own Kite login; keep Kite calls few (the bots share its limits).")
+                "cancel orders. Prices come from the bot's own Kite login; keep Kite calls few (the bots share its limits). "
+                "data_link gives a 1-6 hour read-only download link for the saved candles and the lab files.")
 
 
 def tool_list():
@@ -647,10 +711,74 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.path[len(sec) + 2:].split("?")[0].rstrip("/")
 
     def do_GET(self):
+        if self.path.startswith("/dl/"):
+            return self.dl()
         r = self.route()
         if r == "health":
             return self.send(200, b"ok", "text/plain")
         return self.send(405 if r == "mcp" else 404)
+
+    def dl(self):
+        """v2.1: GET /dl/<link>/index.txt or /dl/<link>/f/<path> - only ml_data/*.csv and data/lab/**; 404 otherwise"""
+        parts = self.path.split("?")[0].split("/", 3)
+        if len(parts) < 4:
+            return self.send(404)
+        tok, rest = parts[2], urllib.parse.unquote(parts[3])
+        with DL["lock"]:
+            exp = DL["tok"].get(tok, 0)
+        if exp < time.time():
+            return self.send(404)
+        if rest == "index.txt":
+            return self.send(200, "".join(f"{p}\t{n}\t{m}\n" for p, n, m in dl_files()).encode(), "text/plain")
+        rp = rest[2:] if rest.startswith("f/") else ""
+        if not rp or ".." in rp or not DL_PATH.match(rp) or not rp.endswith(DL_EXT):
+            return self.send(404)
+        full = os.path.realpath(f"{SAI}/{rp}")
+        roots = tuple(os.path.realpath(f"{SAI}/{d}") + os.sep for d in ("ml_data", "data/lab"))
+        if not full.startswith(roots) or not os.path.isfile(full):
+            return self.send(404)
+        if not DL["sem"].acquire(timeout=30):
+            return self.send(503)
+        try:
+            size = os.path.getsize(full)
+            a, b, code = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    a, b = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+                else:
+                    a = max(size - int(m.group(2)), 0)
+                if a > b:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                code = 206
+            self.send_response(code)
+            self.send_header("Content-Type", "text/csv" if rp.endswith(".csv") else "application/octet-stream")
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            left = b - a + 1
+            with open(full, "rb") as fh:
+                fh.seek(a)
+                while left > 0:
+                    chunk = fh.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            with DL["lock"]:
+                DL["files"] += 1
+                DL["bytes"] += b - a + 1 - left
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            DL["sem"].release()
 
     def do_DELETE(self):
         return self.send(405 if self.route() == "mcp" else 404)
@@ -744,9 +872,13 @@ def web_name():
     return None
 
 
-CADDY = """# Sai bot connector (sai_connector.py install): only /<secret>/... goes to the connector
+CADDY = """# Sai bot connector (sai_connector.py install): only /<secret>/... and /dl/<link>/... go to the connector
 {host} {{
 \thandle /{secret}/* {{
+\t\treverse_proxy 127.0.0.1:{port}
+\t}}
+\thandle /dl/* {{
+\t\tencode zstd gzip
 \t\treverse_proxy 127.0.0.1:{port}
 \t}}
 \thandle {{
