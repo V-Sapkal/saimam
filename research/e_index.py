@@ -68,6 +68,9 @@ def e2(P, etf, split, horizon=6):
     """ridge on breadth / lead-lag features at 5-min decision points 9:45..14:30; trade the next `horizon` bars"""
     i = P.idx[etf]
     stocks = np.array([k for k, s in enumerate(P.syms) if "BEES" not in s and "NIFTY" not in s and "ETF" not in s])
+    from e_cost import liquid
+    lq, tvd = liquid(P, 300, rows=stocks)
+    stocks = stocks[lq.any(1)]                                         # stocks ever in the top 300 by turnover
     C = np.asarray(P.C[stocks], np.float32)
     V = np.asarray(P.V[stocks], np.float32)
     H, L = np.asarray(P.H[stocks], np.float32), np.asarray(P.L[stocks], np.float32)
@@ -142,12 +145,13 @@ def main():
     mirror = sys.argv[1] if len(sys.argv) > 1 else "/home/claude/mirror"
     P = PN.load(mirror)
     etfs = [s for s in ("NIFTYBEES", "BANKBEES", "JUNIORBEES") if s in P.idx]
-    if len(sys.argv) > 2:
+    if len(sys.argv) > 2 and not sys.argv[2].startswith("--"):
         etfs = [sys.argv[2]]
     split = int(len(P.days) * 0.6)
     print(f"panel {len(P.syms)} stocks x {len(P.days)} days ({P.dates[0]} .. {P.dates[-1]}); unseen from {P.dates[split]}")
     for etf in etfs:
-        e1(P, etf, split)
+        if "--e2" not in sys.argv:
+            e1(P, etf, split)
         e2(P, etf, split)
 
 

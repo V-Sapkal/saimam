@@ -19,7 +19,8 @@ TOPS = (50, 100, 200)
 def liquid(P, top, look=20, rows=None):
     """[n, d] bool: in the top `top` by average turnover over the `look` days BEFORE each day (no look-ahead)"""
     rows = np.arange(len(P.syms)) if rows is None else rows
-    tv = np.nansum(np.asarray(P.C[rows], np.float32) * np.asarray(P.V[rows], np.float32), axis=2)        # Rs a day
+    tv = np.concatenate([np.nansum(np.asarray(P.C[rows[k:k + 400]], np.float32) * np.asarray(P.V[rows[k:k + 400]], np.float32),
+                                   axis=2) for k in range(0, len(rows), 400)])                    # Rs a day, 400 at a time
     tv[tv == 0] = np.nan
     avg = np.full_like(tv, np.nan)
     cs = np.nancumsum(np.nan_to_num(tv), axis=1)
