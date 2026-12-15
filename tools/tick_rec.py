@@ -710,6 +710,7 @@ def status(ds=None):
     m = meta(ds)
     if not fs:
         print(f"{ds}: no tick files yet")
+        next_list()
         return
     fr = up = 0
     seen = set()
@@ -730,6 +731,10 @@ def status(ds=None):
         print(f"  wider list: {len(m['wide'])} stocks, {len(m.get('movers') or [])} put back in full mode after 9:30")
     for e in (m.get("events") or [])[-6:]:
         print(f"  {e}")
+    next_list()
+
+
+def next_list():
     try:
         U = json.load(open(univ_path()))
         print(f"  next wider list: {U.get('n', 0):,} stocks (made {U.get('made', '?')})")
