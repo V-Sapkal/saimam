@@ -18,7 +18,10 @@ COST = 0.17
 
 
 def bot_exit(O, H, L, C, stop=5.0, arm=1.0, tgt=3.0, last=56):
-    """-> (move % for the short before costs, how): the live bot's v5.9 money exit on 5-min candles"""
+    """-> (move % for the short before costs, how): the live bot's v5.9 money exit on 5-min candles. The 5% stop
+    stays in force all the time (at the exchange, or watched by the bot while the target order waits, and swapped back
+    at the entry price); the 3% target can only fill after the price has been 1% in profit - so in effect a 5% stop
+    and a 3% target. Stop first when both are inside one 5-min candle."""
     e = O[0]
     if not e > 0:
         return np.nan, "no open"
@@ -27,14 +30,11 @@ def bot_exit(O, H, L, C, stop=5.0, arm=1.0, tgt=3.0, last=56):
         h, lo = H[k], L[k]
         if not (h == h):
             continue
-        if not armed:
-            if h >= e * (1 + stop / 100):
-                return -stop, "stop"
-            if lo <= e * (1 - arm / 100):
-                armed = True
-                if lo <= e * (1 - tgt / 100) * (1 - 0.0002):
-                    return tgt, "target"
-        elif lo <= e * (1 - tgt / 100) * (1 - 0.0002):
+        if h >= e * (1 + stop / 100):
+            return -stop, "stop"
+        if not armed and lo <= e * (1 - arm / 100):
+            armed = True
+        if armed and lo <= e * (1 - tgt / 100) * (1 - 0.0002):
             return tgt, "target"
     c = C[:last + 1]
     c = c[np.isfinite(c)]
