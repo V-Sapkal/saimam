@@ -3,7 +3,8 @@ open_watch.py saved Kite quotes of every stock at 9:02, 9:05, 9:07:30 (pre-open:
 and 9:10:30, 9:12, 9:13:30 (after the 9:08 match: the final open and the orders left over), plus every second
 9:14:58-9:15:40 for up to 480 gap stocks. The outcome comes from the saved 5-min candles (the 3-year panel).
 For every gap-up 0.5-8% in the money AI's kind of stock (Rs20+, first-5-min volume 19,000+ shares on 20 days):
-  features  pre_imb   (buy - sell) / (buy + sell) at 9:07:30        post_imb  the same at 9:10:30 (left-over orders)
+  features  imb905    (buy - sell) / (buy + sell) at 9:05 (what the bot could see at its 9:06 pick, no extra Kite call)
+            pre_imb   the same at 9:07:30                         post_imb  the same at 9:10:30 (left-over orders)
             left_x    (buy - sell) left at 9:10:30 / shares matched in the auction
             auc_turn  shares matched in the auction / the stock's average day volume (20 days)
             iep_move  indicative open 9:07:30 vs 9:05 (% of yesterday's close)   gap   the opening gap %
@@ -131,10 +132,12 @@ def rows_for_day(path, P):
         i7 = num(w7[ix7["open"]]) if w7 else np.nan
         w5 = r5.get(s) if r5 else None
         i5 = num(w5[ix5["open"]]) if w5 else np.nan
+        bq5, sq5 = (num(w5[ix5["buy_qty"]]), num(w5[ix5["sell_qty"]])) if w5 else (np.nan, np.nan)
         avgv = np.nanmean(Vd[Vd > 0]) if (Vd > 0).any() else np.nan
         e = O[0]
         row = dict(day=ds, sym=s, gap=g, price=op,
                    pre_imb=(bq7 - sq7) / (bq7 + sq7) if (bq7 + sq7) > 0 else np.nan,
+                   imb905=(bq5 - sq5) / (bq5 + sq5) if (bq5 + sq5) > 0 else np.nan,
                    post_imb=(bq - sq) / (bq + sq) if (bq + sq) > 0 else np.nan,
                    left_x=(bq - sq) / vol if vol and vol > 0 else np.nan,
                    auc_turn=vol / avgv if (avgv and avgv > 0 and vol == vol) else np.nan,
@@ -161,7 +164,7 @@ def main():
     import pandas as pd
     D = pd.DataFrame(R)
     D.to_csv("/home/claude/results/ow_rows.csv", index=False)
-    feats = ["gap", "pre_imb", "post_imb", "left_x", "auc_turn", "iep_move", "first10"]
+    feats = ["gap", "imb905", "pre_imb", "post_imb", "left_x", "auc_turn", "iep_move", "first10"]
     outs = ["s930", "s1000", "s1400", "trade"]
     nd = D.day.nunique()
     print(f"\n{len(D)} gap-ups on {nd} days; the short's average: " +
@@ -193,7 +196,7 @@ def main():
     print("\nmoney-AI-like picks: the 3 biggest gap-ups 1-8% a day, with and without a skip rule:")
     base = D[(D.gap >= 1)].sort_values(["day", "gap"], ascending=[True, False]).groupby("day").head(3)
     print(f"  all: {base.trade.mean():+.2f}% a trade (n {len(base)}, win {(base.trade > 0).mean():.0%})")
-    for f, thr in (("post_imb", 0.0), ("pre_imb", 0.0), ("left_x", 0.0)):
+    for f, thr in (("imb905", 0.0), ("pre_imb", 0.0), ("post_imb", 0.0), ("left_x", 0.0)):
         k = D[(D.gap >= 1) & ~(D[f] > thr)].sort_values(["day", "gap"], ascending=[True, False]).groupby("day").head(3)
         print(f"  skip {f} > {thr}: {k.trade.mean():+.2f}% a trade (n {len(k)}, win {(k.trade > 0).mean():.0%})")
 
@@ -215,7 +218,7 @@ def money_ai(D, mdir):
     print(f"\nthe money AI's replayed lists: {L.day.nunique()} days, {len(L)} of its names found in the recordings")
     if not len(L):
         return
-    for f in ("post_imb", "pre_imb", "left_x", "auc_turn", "first10"):
+    for f in ("imb905", "pre_imb", "post_imb", "left_x", "auc_turn", "first10"):
         ics = [rank_ic(g[f].values.astype(float), g.trade.values.astype(float)) for _, g in L.groupby("day") if len(g) >= 10]
         ics = np.array([x for x in ics if x == x])
         if len(ics) > 2:
@@ -223,7 +226,7 @@ def money_ai(D, mdir):
     for k in (1, 2):
         base = L.groupby("day").head(k)
         print(f"  top {k}: {base.trade.mean():+.2f}% a trade (n {len(base)}, win {(base.trade > 0).mean():.0%})")
-        for f, thr in (("post_imb", 0.0), ("post_imb", 0.3), ("pre_imb", 0.0), ("left_x", 0.0), ("left_x", 1.0)):
+        for f, thr in (("imb905", 0.0), ("imb905", 0.3), ("pre_imb", 0.0), ("post_imb", 0.0), ("left_x", 0.0)):
             kk = L[~(L[f] > thr)].groupby("day").head(k)
             print(f"    skip {f} > {thr}: {kk.trade.mean():+.2f}% a trade (n {len(kk)}, win {(kk.trade > 0).mean():.0%})")
 

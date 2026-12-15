@@ -78,8 +78,10 @@ def rows(D):
                 return v
             o906, o905, o9075 = o_at(9 * 3600 + 6 * 60), o_at(9 * 3600 + 5 * 60), o_at(9 * 3600 + 7 * 60 + 30)
             last = P[-1]
+            q906 = [x for x in P if x[0] <= 9 * 3600 + 6 * 60]
             r.update(iep906=o906, iep_slope=((o9075 - o905) / c * 100) if (o9075 and o905 and c) else np.nan,
-                     pre_imb=(last[3] - last[4]) / max(last[3] + last[4], 1), pre_vol=last[2])
+                     pre_imb=(last[3] - last[4]) / max(last[3] + last[4], 1), pre_vol=last[2],
+                     imb906=((q906[-1][3] - q906[-1][4]) / max(q906[-1][3] + q906[-1][4], 1)) if q906 else np.nan)
         q = post.get(k)
         if q:
             c = c or q.get("c")
@@ -118,7 +120,7 @@ if __name__ == "__main__":
     for sub, lab in ((st, "all stocks"), (st[st.gap > 0.5], "gap-ups > 0.5%"), (st[st.gap < -0.5], "gap-downs < -0.5%")):
         print(f"\n{lab}: n {len(sub)}; avg move from the open: " + ", ".join(
             f"{c} {sub[c].mean():+.2f}%" for c in ("r916", "r920", "r930", "r1000", "r1100", "r1400")))
-        for f in ("gap", "iep_slope", "pre_imb", "post_imb", "book5_imb"):
+        for f in ("gap", "iep_slope", "imb906", "pre_imb", "post_imb", "book5_imb"):
             if f not in sub:
                 continue
             ics = [spearman(sub[f].values.astype(float), sub[c].values.astype(float)) for c in ("r916", "r920", "r930", "r1000", "r1100", "r1400")]
