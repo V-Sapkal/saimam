@@ -622,8 +622,9 @@ def run():
                 miss = [s for s in ml if s not in known]
                 new = tokens_for(K, [f"NSE:{s}" for s in miss]) if miss else {}
                 add = [k for k in new if k not in subs]
-                for k, v in new.items():
-                    M["tokens"][str(k)] = v
+                with mlock:                                         # the stream thread may be saving the meta
+                    for k, v in new.items():
+                        M["tokens"][str(k)] = v
                 money_toks.update(have)
                 money_toks.update(new)
                 up = sorted(k for k in have if k in ltp_set)            # a restart after 9:30: back to full
@@ -632,7 +633,8 @@ def run():
                     subs.update(add)
                 if add or up:
                     change(new=add, full=up)
-                M["money"] = sorted(money_toks)
+                with mlock:
+                    M["money"] = sorted(money_toks)
                 if ml:
                     event(f"money AI list: {len(ml)} names, {len(add)} added to the stream" +
                           (f" ({len(have)} were on it already)" if have else ""))
@@ -651,7 +653,8 @@ def run():
                     ref[k] = W.last.get(k)
                 ltp_set.update(to_ltp)
                 change(ltp=to_ltp)
-                M["movers"] = sorted(movers)
+                with mlock:
+                    M["movers"] = sorted(movers)
                 event(f"9:30 wider list: {len(to_ltp)} to quote mode, {len(keep)} kept in full mode (moved or gapped "
                       f"{MOVE_PCT:.0f}%+" + (": " + ", ".join(short(k) for k in keep[:8]) + (" ..." if len(keep) > 8 else "")
                                              if keep else "") + ")")
@@ -670,7 +673,8 @@ def run():
                     ltp_set.difference_update(ups)
                     movers.update(ups)
                     change(full=ups)
-                    M["movers"] = sorted(movers)
+                    with mlock:
+                        M["movers"] = sorted(movers)
                     event("to full mode (moved 3%+ from its 9:30 price): " + ", ".join(
                         f"{short(k)} {W.last[k] / ref[k] * 100 - 100:+.1f}%" for k in ups[:8]) +
                         (f" and {len(ups) - 8} more" if len(ups) > 8 else ""))
