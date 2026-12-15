@@ -116,7 +116,8 @@ def main():
         out = r.stdout + r.stderr
         ok("run: records, then stops by itself", r.returncode == 0 and "stopped:" in out, out[-600:])
         fl = open(f"{root}/fake.log").read()
-        ok("run: Nifty 200 + 3 indices + futures in full mode, one ltp call before the stream", "ltp 12" in fl.splitlines()[0]
+        ok("run: Nifty 200 + indices + sectors + index and stock futures in full mode, one ltp call before the stream",
+       "ltp 37" in fl.splitlines()[0]
            and "mode full" in fl, fl[:300])
         ok("run: the money AI list joins at 9:09:10 (2 new names: SBIN was already there)",
            "money AI list: 3 names, 2 added" in out and fl.count("ltp ") == 2, out[-800:])
@@ -124,13 +125,13 @@ def main():
            "stream closed (1006" in out and "ACCESSTOKEN" not in out and "kitekey123" not in out and "kite_auth chatter" not in out,
            re.findall(r"stream.*", out)[:3])
         meta = json.load(open(f"{sai}/data/lab/ticks/2026-12-15/meta.json"))
-        ok("meta: tokens + events saved, no secrets", len(meta["tokens"]) == 12 and any("connected (2)" in e for e in meta["events"])
+        ok("meta: tokens + events saved, no secrets", len(meta["tokens"]) == 32 and any("connected (2)" in e for e in meta["events"])
            and "ACCESSTOKEN" not in json.dumps(meta), json.dumps(meta)[:300])
         fs = sorted(os.listdir(f"{sai}/data/lab/ticks/2026-12-15"))
         ok("files: one hour file (09) + meta", fs == ["meta.json", "ticks_09.bin.gz"], fs)
         st = run(root, sai, ["status", "2026-12-15"], "2026-12-15 15:40:00", 1)
         m = re.search(r"([\d,]+) frames, ([\d,]+) updates, (\d+) of (\d+) instruments seen", st.stdout)
-        ok("status: frames and instruments seen", m and int(m.group(1).replace(",", "")) > 100 and m.group(3) == "12",
+        ok("status: frames and instruments seen", m and int(m.group(1).replace(",", "")) > 100 and m.group(3) == "32",
            st.stdout + st.stderr)
         sh = run(root, sai, ["show", "SBIN", "09:09:03", "09:09:08", "--date", "2026-12-15"], "2026-12-15 15:40:00", 1)
         lines = [x for x in sh.stdout.splitlines() if re.match(r"\d\d:\d\d:\d\d ", x)]

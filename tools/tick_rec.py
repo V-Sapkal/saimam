@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""tick_rec.py v1.0 (2026-12-15) - the second-by-second recorder (Kite's live data stream, read-only).
+"""tick_rec.py v1.1 (2026-12-15) - the second-by-second recorder (Kite's live data stream, read-only).
 Records every update Kite streams (about one a second for a busy stock) in FULL mode - price, last trade size, average
 price, volume, waiting buyers / sellers, the 5-level book - for the Nifty 200, NIFTY 50 / NIFTY BANK / INDIA VIX, the
 NIFTY and BANKNIFTY futures and (from 9:09) the money AI's 9:06 list, 9:00-15:31 IST on trading days.
+v1.1: + 15 sector / size indices (IT, Auto, Pharma, FMCG, Metal, Realty, Energy, Fin Service, Media, PSU Bank, Pvt Bank,
+Infra, Midcap 100, Smallcap 100, Next 50) and the nearest-month future (with open interest) of every Nifty 200 stock in F&O.
 Kite's frames are saved exactly as sent, each with its receive time, so nothing is lost:
   data/lab/ticks/<date>/ticks_<HH>.bin.gz   (one gzip file an hour; records: int64 ms, uint32 length, frame)
   data/lab/ticks/<date>/meta.json           (token -> symbol, kind; connects / reconnects)
@@ -28,13 +30,16 @@ import time
 import zlib
 from datetime import datetime, timedelta, timezone
 
-VERSION = "1.0"
+VERSION = "1.1"
 SAI = os.environ.get("SAI", "/root/sai")
 LAB = f"{SAI}/data/lab"
 TDIR = f"{LAB}/ticks"
 IST = timezone(timedelta(hours=5, minutes=30))
 TEST = os.environ.get("TR_TEST") == "1"
 INDICES = ("NSE:NIFTY 50", "NSE:NIFTY BANK", "NSE:INDIA VIX")
+SECTORS = tuple(f"NSE:{x}" for x in ("NIFTY IT", "NIFTY AUTO", "NIFTY PHARMA", "NIFTY FMCG", "NIFTY METAL", "NIFTY REALTY",
+                                     "NIFTY ENERGY", "NIFTY FIN SERVICE", "NIFTY MEDIA", "NIFTY PSU BANK", "NIFTY PVT BANK",
+                                     "NIFTY INFRA", "NIFTY MIDCAP 100", "NIFTY SMLCAP 100", "NIFTY NEXT 50"))
 KEEP_GB, STOP_GB = 8.0, 5.0
 _OFF = [0.0]
 if os.environ.get("TR_NOW"):                                       # tests: a fake start time, then real seconds
@@ -268,13 +273,46 @@ def tokens_for(K, keys):
     return out
 
 
-def fut_keys(t):
+def months(t):
     out = []
     for m in (0, 1):
         y, mo = t.year + (t.month - 1 + m) // 12, (t.month - 1 + m) % 12 + 1
-        mon = datetime(y, mo, 1).strftime("%b").upper()
-        out += [f"NFO:NIFTY{y % 100:02d}{mon}FUT", f"NFO:BANKNIFTY{y % 100:02d}{mon}FUT"]
+        out.append(f"{y % 100:02d}{datetime(y, mo, 1).strftime('%b').upper()}")
     return out
+
+
+def fut_keys(t):
+    out = []
+    for mm in months(t):
+        out += [f"NFO:NIFTY{mm}FUT", f"NFO:BANKNIFTY{mm}FUT"]
+    return out
+
+
+def stock_fut_keys(t, syms):
+    """this month's and next month's future of each stock (only F&O stocks have them: the rest are not found)"""
+    return [f"NFO:{s}{mm}FUT" for s in syms for mm in months(t)]
+
+
+def nearest_futs(toks, t):
+    """keep one stock future per stock: this month's if Kite knows it, else next month's (index futures: both)"""
+    cur, nxt = months(t)
+    keep = {}
+    for tok, k in toks.items():
+        if not k.startswith("NFO:") or k.startswith(("NFO:NIFTY" + cur, "NFO:NIFTY" + nxt, "NFO:BANKNIFTY" + cur,
+                                                      "NFO:BANKNIFTY" + nxt)):
+            keep[tok] = k
+    best = {}
+    for tok, k in toks.items():
+        if tok in keep:
+            continue
+        for rank, mm in enumerate((cur, nxt)):
+            if k.endswith(mm + "FUT"):
+                und = k[4:-len(mm + "FUT")]
+                if und not in best or rank < best[und][0]:
+                    best[und] = (rank, tok, k)
+    for rank, tok, k in best.values():
+        keep[tok] = k
+    return keep
 
 
 def n200():
@@ -321,8 +359,9 @@ def run():
     if K is None:
         log("no Kite login today - nothing recorded")
         return
-    keys = [f"NSE:{s}" for s in n200()] + list(INDICES) + fut_keys(now())
-    toks = tokens_for(K, keys)
+    stocks = n200()
+    keys = [f"NSE:{s}" for s in stocks] + list(INDICES) + list(SECTORS) + fut_keys(now()) + stock_fut_keys(now(), stocks)
+    toks = nearest_futs(tokens_for(K, keys), now())
     if not toks:
         log("no instrument tokens (Kite ltp gave nothing) - stopping")
         return
