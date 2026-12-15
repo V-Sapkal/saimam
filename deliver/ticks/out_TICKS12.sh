@@ -24,10 +24,11 @@ PY
 echo "making the wider list (Kite: 1 instrument list + about 6 price calls, no orders)..."
 timeout 300 nice -n 10 /usr/bin/python3 tick_rec.py universe 2>&1 | tail -2
 /usr/bin/python3 tick_rec.py status 2>&1 | tail -1
-C=data/lab/copies; mkdir -p $C/openwatch $C/openpaper $C/money
+C=data/lab/copies; mkdir -p $C/openwatch $C/openpaper $C/money/replay
 nice -n 10 cp -pn data/openwatch/ow_*.jsonl.gz $C/openwatch/ 2>/dev/null
 nice -n 10 cp -pn data/openpaper/morning_*_early.csv.gz $C/openpaper/ 2>/dev/null
 nice -n 10 cp -p data/money/picks_*.json $C/money/ 2>/dev/null
-echo "copies for the cloud lab: pre-open days $(ls $C/openwatch | wc -l), 9:06 lists $(ls $C/openpaper | wc -l), money AI lists $(ls $C/money | wc -l), size $(du -sh $C | cut -f1)"
+nice -n 10 cp -p data/money/replay/picks_*.json $C/money/replay/ 2>/dev/null
+echo "copies for the cloud lab: pre-open days $(ls $C/openwatch | wc -l), 9:06 lists $(ls $C/openpaper | wc -l), money AI lists $(ls $C/money/*.json 2>/dev/null | wc -l) + $(ls $C/money/replay | wc -l) replayed, size $(du -sh $C | cut -f1)"
 echo "END - from tomorrow 8:59 it records about 1,700 instruments (the schedule line stays the same)"
 TK12

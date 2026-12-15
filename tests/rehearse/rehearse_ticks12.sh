@@ -17,7 +17,7 @@ PY
 printf 'SBIN\nRELIANCE\nW01\nW02\nCHEAP\nTHIN\nNIFTYBEES\nABC-BE\n' > $X/sai/fake_eq.txt
 mkdir -p $X/sai/data/openwatch $X/sai/data/openpaper $X/sai/data/money
 for d in 04 05 06; do echo x | gzip > $X/sai/data/openwatch/ow_2026-11-$d.jsonl.gz; done; echo x > $X/sai/data/openwatch/ow_2026-11-07.jsonl.gz.part
-for d in 01 02; do echo x | gzip > $X/sai/data/openpaper/morning_2026-12-${d}_early.csv.gz; echo x | gzip > $X/sai/data/openpaper/morning_2026-12-${d}_main.csv.gz; echo '{}' > $X/sai/data/money/picks_2026-12-$d.json; done
+for d in 01 02; do echo x | gzip > $X/sai/data/openpaper/morning_2026-12-${d}_early.csv.gz; echo x | gzip > $X/sai/data/openpaper/morning_2026-12-${d}_main.csv.gz; echo '{}' > $X/sai/data/money/picks_2026-12-$d.json; done; mkdir -p $X/sai/data/money/replay; for d in 04 05 06 07; do echo '{}' > $X/sai/data/money/replay/picks_2026-11-$d.json; done
 export SAI=$X/sai FAKE_LOG=$X/fake.log
 run() { sed "s#cd /root/sai#cd $X/sai#" $T/${P}_TICKS12.sh > $X/b.sh; (export PATH=$X/bin:$PATH; bash -i < $X/b.sh 2>/dev/null | grep -a -v "^root@\|^exit$\|^> \|^\$ "); }
 clock() { printf '#!/bin/bash\nif [ "$2" = "+%%u%%H%%M" ] || [ "$1" = "+%%u%%H%%M" ]; then echo %s; else /bin/date "$@"; fi\n' "$1" > $X/bin/date; chmod +x $X/bin/date; }

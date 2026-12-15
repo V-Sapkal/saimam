@@ -12,7 +12,9 @@ For every gap-up 0.5-8% in the money AI's kind of stock (Rs20+, first-5-min volu
             trade: short at the open, 5% stop, 2% target, out 14:00, stop first when both are in one 5-min candle,
             after 0.17% costs (Angel One charges at Rs1.5 lakh + 0.10% slippage)
 Judged per day (rank links), then t over days, and by thirds of each feature.
-Usage: python3 e_ow.py OWDIR MIRROR"""
+With the money AI's replayed November lists (data/money/replay/picks_<date>.json: 40 names best first) the same
+skip rules are tried on its own top picks.
+Usage: python3 e_ow.py OWDIR MIRROR [MONEY_REPLAY_DIR]"""
 import glob
 import gzip
 import json
@@ -186,12 +188,44 @@ def main():
             g = D[D._q == q]
             parts.append(f"{lab} {g.trade.mean():+.2f}% (n {len(g)}, win {(g.trade > 0).mean():.0%})")
         print(f"  {f:9s} " + " | ".join(parts))
+    if len(sys.argv) > 3:
+        money_ai(D, sys.argv[3])
     print("\nmoney-AI-like picks: the 3 biggest gap-ups 1-8% a day, with and without a skip rule:")
     base = D[(D.gap >= 1)].sort_values(["day", "gap"], ascending=[True, False]).groupby("day").head(3)
     print(f"  all: {base.trade.mean():+.2f}% a trade (n {len(base)}, win {(base.trade > 0).mean():.0%})")
     for f, thr in (("post_imb", 0.0), ("pre_imb", 0.0), ("left_x", 0.0)):
         k = D[(D.gap >= 1) & ~(D[f] > thr)].sort_values(["day", "gap"], ascending=[True, False]).groupby("day").head(3)
         print(f"  skip {f} > {thr}: {k.trade.mean():+.2f}% a trade (n {len(k)}, win {(k.trade > 0).mean():.0%})")
+
+
+def money_ai(D, mdir):
+    """the money AI's own order (replayed lists): top 1 / top 2 a day, then with a skip rule (skip and take the next)"""
+    rk = {}
+    for f in sorted(glob.glob(os.path.join(mdir, "picks_*.json"))):
+        try:
+            J = json.load(open(f))
+        except Exception:
+            continue
+        for x in J.get("list") or []:
+            rk[(J.get("date") or os.path.basename(f)[6:16], str(x.get("sym")))] = (int(x.get("rank") or 99), float(x.get("pred") or 0))
+    D = D.copy()
+    D["rank"] = [rk.get((a, b), (np.nan, np.nan))[0] for a, b in zip(D.day, D.sym)]
+    D["pred"] = [rk.get((a, b), (np.nan, np.nan))[1] for a, b in zip(D.day, D.sym)]
+    L = D[D["rank"].notna()].sort_values(["day", "rank"])
+    print(f"\nthe money AI's replayed lists: {L.day.nunique()} days, {len(L)} of its names found in the recordings")
+    if not len(L):
+        return
+    for f in ("post_imb", "pre_imb", "left_x", "auc_turn", "first10"):
+        ics = [rank_ic(g[f].values.astype(float), g.trade.values.astype(float)) for _, g in L.groupby("day") if len(g) >= 10]
+        ics = np.array([x for x in ics if x == x])
+        if len(ics) > 2:
+            print(f"  inside its list, {f}: rank link with the trade {ics.mean():+.3f} (t {ics.mean() / (ics.std(ddof=1) / np.sqrt(len(ics))):+.1f}, {len(ics)} days)")
+    for k in (1, 2):
+        base = L.groupby("day").head(k)
+        print(f"  top {k}: {base.trade.mean():+.2f}% a trade (n {len(base)}, win {(base.trade > 0).mean():.0%})")
+        for f, thr in (("post_imb", 0.0), ("post_imb", 0.3), ("pre_imb", 0.0), ("left_x", 0.0), ("left_x", 1.0)):
+            kk = L[~(L[f] > thr)].groupby("day").head(k)
+            print(f"    skip {f} > {thr}: {kk.trade.mean():+.2f}% a trade (n {len(kk)}, win {(kk.trade > 0).mean():.0%})")
 
 
 if __name__ == "__main__":
