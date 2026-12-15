@@ -16,14 +16,14 @@ def sec(ms):
     return t.hour * 3600 + t.minute * 60 + t.second + (ms % 1000) / 1000
 
 
-def collect(D, upto=11 * 3600 + 5):
+def collect(D, upto=14 * 3600 + 5):
     meta = json.load(open(os.path.join(D, "meta.json")))
     tok = {int(k): v for k, v in meta["tokens"].items()}
     pre = collections.defaultdict(list)      # tok -> [(s, o, vol, tbq, tsq)] 9:00-9:09:30
     post = {}                                # tok -> first snapshot 9:09:30-9:14:59 (dict)
     px = collections.defaultdict(list)       # tok -> [(s, ltp)] from 9:15:00
     first_open = {}
-    for h in ("08", "09", "10", "11"):
+    for h in ("08", "09", "10", "11", "12", "13", "14"):
         fn = os.path.join(D, f"ticks_{h}.bin.gz")
         if not os.path.exists(fn):
             continue
@@ -90,7 +90,7 @@ def rows(D):
             continue
         r["gap"] = (op / c - 1) * 100
         for lab, s in (("r916", 9 * 3600 + 16 * 60), ("r920", 9 * 3600 + 20 * 60), ("r930", 9 * 3600 + 30 * 60),
-                       ("r1000", 10 * 3600), ("r1100", 11 * 3600)):
+                       ("r1000", 10 * 3600), ("r1100", 11 * 3600), ("r1400", 14 * 3600)):
             v = at(px[k], s)
             r[lab] = (v / op - 1) * 100 if v else np.nan
         out.append(r)
@@ -117,10 +117,10 @@ if __name__ == "__main__":
           f"with post-auction book {st.post_imb.notna().sum()}")
     for sub, lab in ((st, "all stocks"), (st[st.gap > 0.5], "gap-ups > 0.5%"), (st[st.gap < -0.5], "gap-downs < -0.5%")):
         print(f"\n{lab}: n {len(sub)}; avg move from the open: " + ", ".join(
-            f"{c} {sub[c].mean():+.2f}%" for c in ("r916", "r920", "r930", "r1000", "r1100")))
+            f"{c} {sub[c].mean():+.2f}%" for c in ("r916", "r920", "r930", "r1000", "r1100", "r1400")))
         for f in ("gap", "iep_slope", "pre_imb", "post_imb", "book5_imb"):
             if f not in sub:
                 continue
-            ics = [spearman(sub[f].values.astype(float), sub[c].values.astype(float)) for c in ("r916", "r920", "r930", "r1000", "r1100")]
-            print(f"  {f:10s} rank link with the move to 9:16/9:20/9:30/10:00/11:00: " +
+            ics = [spearman(sub[f].values.astype(float), sub[c].values.astype(float)) for c in ("r916", "r920", "r930", "r1000", "r1100", "r1400")]
+            print(f"  {f:10s} rank link with the move to 9:16/9:20/9:30/10:00/11:00/14:00: " +
                   " ".join(f"{ic:+.2f}" if ic == ic else "  nan" for ic, n in ics) + f"  (n {ics[0][1]})")
