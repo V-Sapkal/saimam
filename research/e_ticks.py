@@ -12,7 +12,6 @@ A GUESS until it holds on days it was not built on."""
 import glob
 import json
 import os
-import struct
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -34,15 +33,24 @@ assert FULL.itemsize == 184
 FIELDS = ("ltp", "mid", "vol", "tbq", "tsq", "b1", "a1", "b1q", "a1q", "bq5", "aq5", "maxq", "upd")
 
 
-def day_panel(lab, ds, cache=None):
-    """-> dict field -> float32 [n, NS], plus 'syms' (n), 'toks' (n). Cached as an .npz next to the tick files."""
-    cache = cache or f"{lab}/ticks/{ds}/panel_1s.npz"
+QUOTE = np.dtype([("tok", ">u4"), ("ltp", ">u4"), ("ltq", ">u4"), ("atp", ">u4"), ("vol", ">u4"), ("tbq", ">u4"),
+                  ("tsq", ">u4"), ("o", ">u4"), ("h", ">u4"), ("l", ">u4"), ("c", ">u4")])
+assert QUOTE.itemsize == 44
+BOOK = ("b1", "a1", "b1q", "a1q", "bq5", "aq5")
+
+
+def day_panel(lab, ds, cache=None, only=None):
+    """-> dict field -> float32 [n, NS], plus 'syms' (n), 'toks' (n). Cached as an .npz next to the tick files.
+    Full (184-byte) updates fill every field; quote-mode (44-byte, tick_rec 1.2's wider list after 9:30) updates fill
+    price / volume / buyers / sellers and leave the book empty (not carried over from an older full update).
+    only: a set of tokens (fewer instruments, less memory; then not cached)."""
+    cache = cache or (f"{lab}/ticks/{ds}/panel_1s.npz" if only is None else None)
     files = sorted(glob.glob(f"{lab}/ticks/{ds}/ticks_*.bin.gz"))
-    if os.path.exists(cache) and os.path.getmtime(cache) > max(os.path.getmtime(f) for f in files):
+    if cache and os.path.exists(cache) and os.path.getmtime(cache) > max(os.path.getmtime(f) for f in files):
         z = np.load(cache, allow_pickle=False)
         return {k: z[k] for k in z.files}
     meta = json.load(open(f"{lab}/ticks/{ds}/meta.json"))
-    toks = np.array(sorted(int(k) for k in meta["tokens"]), np.int64)
+    toks = np.array(sorted(int(k) for k in meta["tokens"] if only is None or int(k) in only), np.int64)
     row = {t: i for i, t in enumerate(toks)}
     n = len(toks)
     day0 = datetime.strptime(ds, "%Y-%m-%d").replace(tzinfo=IST).timestamp()
@@ -50,15 +58,42 @@ def day_panel(lab, ds, cache=None):
     P["upd"][:] = 0
     P["maxq"][:] = 0
     for f in files:
-        full, fms, idx, ims = [], [], [], []
+        full, fms, idx, ims, quo, qms = [], [], [], [], [], []
         for ms, frame in TR.records(f):
             for p in TR.packets(frame):
                 if len(p) == 184:
                     full.append(p)
                     fms.append(ms)
+                elif len(p) == 44:
+                    quo.append(p)
+                    qms.append(ms)
                 elif len(p) in (28, 32):
                     idx.append(p[:28])
                     ims.append(ms)
+        if quo:                                                          # quote mode: no book (-1 = none, made NaN below)
+            a = np.frombuffer(b"".join(quo), QUOTE)
+            ms = np.array(qms, np.int64)
+            sec = (ms // 1000 - int(day0)) - T0
+            ok = (sec >= 0) & (sec < NS) & np.isin(a["tok"].astype(np.int64), toks)
+            a, sec = a[ok], sec[ok]
+            if len(a):
+                r = np.array([row[int(t)] for t in a["tok"]], np.int64)
+                key = r * NS + sec
+                order = np.argsort(key, kind="stable")
+                key, a, r, sec = key[order], a[order], r[order], sec[order]
+                last = np.r_[key[1:] != key[:-1], True]
+                first = np.r_[True, key[1:] != key[:-1]]
+                grp = np.cumsum(first) - 1
+                cnt = np.bincount(grp)
+                mq = np.zeros(cnt.size)
+                np.maximum.at(mq, grp, a["ltq"].astype(np.float64))
+                Lq = a[last]
+                rr, ss = r[last], sec[last]
+                for k, v in {"ltp": Lq["ltp"] / 100.0, "mid": Lq["ltp"] / 100.0, "vol": Lq["vol"], "tbq": Lq["tbq"],
+                             "tsq": Lq["tsq"], "maxq": mq, "upd": cnt}.items():
+                    P[k][rr, ss] = v
+                for k in BOOK:
+                    P[k][rr, ss] = -1.0
         if full:
             a = np.frombuffer(b"".join(full), FULL)
             ms = np.array(fms, np.int64)
@@ -105,9 +140,12 @@ def day_panel(lab, ds, cache=None):
         ix = np.where(m, np.arange(NS)[None, :], 0)
         np.maximum.accumulate(ix, axis=1, out=ix)
         P[k] = np.where(np.arange(NS)[None, :] >= np.argmax(m, axis=1)[:, None], v[np.arange(v.shape[0])[:, None], ix], np.nan)
+    for k in BOOK:                                                         # quote-mode seconds: no book
+        P[k][P[k] < 0] = np.nan
     P["syms"] = np.array([meta["tokens"][str(t)] for t in toks])
     P["toks"] = toks
-    np.savez(cache, **P)
+    if cache:
+        np.savez(cache, **P)
     return P
 
 
