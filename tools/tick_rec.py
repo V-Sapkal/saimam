@@ -7,8 +7,9 @@ v1.1: + 15 sector / size indices (IT, Auto, Pharma, FMCG, Metal, Realty, Energy,
 Infra, Midcap 100, Smallcap 100, Next 50) and the nearest-month future (with open interest) of every Nifty 200 stock in F&O.
 v1.2: + the WIDER LIST - every NSE stock at Rs20+ trading 100,000+ shares a day (about 1,300; data/lab/ticks/universe.json,
 remade after each day's close): in full mode from 8:59 to 9:30 (pre-open book, the 9:08 auction, the first 15 minutes),
-then price-only (8-byte updates); a wider-list stock that moved or gapped 3%+ by 9:30, or moves 3% from its 9:30 price
-later, goes back to full mode for the rest of the day (at most 200). The money AI's names stay in full mode all day.
+then quote mode (price, volume, waiting buyers / sellers, no book: 44-byte updates); a wider-list stock that moved or
+gapped 3%+ by 9:30, or moves 3% from its 9:30 price later, goes back to full mode for the rest of the day (at most 200).
+The money AI's names stay in full mode all day.
 Kite's frames are saved exactly as sent, each with its receive time, so nothing is lost:
   data/lab/ticks/<date>/ticks_<HH>.bin.gz   (one gzip file an hour; records: int64 ms, uint32 length, frame)
   data/lab/ticks/<date>/meta.json           (token -> symbol, the wider list, connects / reconnects / mode changes)
@@ -524,9 +525,9 @@ def run():
     st = {"connects": 0, "closes": 0, "gave_up": False, "msgs": 0}
     subs = set(int(x) for x in M["tokens"])
     kt = KiteTicker(K.api_key, K.access_token, reconnect=True, reconnect_max_tries=300, reconnect_max_delay=30)
-    switched = now() >= at(now(), 9, 30)                            # started after 9:30: the wider list starts price-only
+    switched = now() >= at(now(), 9, 30)                            # started after 9:30: the wider list starts in quote mode
     slow = (wide_set - money_toks - movers) if switched else set()
-    mode_now = {k: ("ltp" if k in slow else "full") for k in subs}  # what Kite was asked for (both threads: mlk)
+    mode_now = {k: ("quote" if k in slow else "full") for k in subs}  # what Kite was asked for (both threads: mlk)
     ltp_set, ref = set(slow), {}
     mlk = threading.Lock()
 
@@ -539,15 +540,15 @@ def run():
         with mlk:
             allk = list(mode_now)
             full = [k for k, m in mode_now.items() if m == "full"]
-            ltp = [k for k, m in mode_now.items() if m == "ltp"]
+            ltp = [k for k, m in mode_now.items() if m == "quote"]
         for c in chunks(allk):
             ws.subscribe(c)
         for c in chunks(full):
             ws.set_mode(ws.MODE_FULL, c)
         for c in chunks(ltp):
-            ws.set_mode(ws.MODE_LTP, c)
+            ws.set_mode(ws.MODE_QUOTE, c)
         event(f"stream connected ({st['connects']}), {len(full)} instruments in full mode" +
-              (f", {len(ltp)} price-only" if ltp else ""))
+              (f", {len(ltp)} in quote mode" if ltp else ""))
 
     def send(fn):
         """Kite's stream thread does the sending when it runs (Twisted); else (tests) here"""
@@ -569,14 +570,14 @@ def run():
                 for k in new + full:
                     mode_now[k] = "full"
                 for k in ltp:
-                    mode_now[k] = "ltp"
+                    mode_now[k] = "quote"
             try:
                 for c in chunks(new):
                     kt.subscribe(c)
                 for c in chunks(new + full):
                     kt.set_mode(kt.MODE_FULL, c)
                 for c in chunks(ltp):
-                    kt.set_mode(kt.MODE_LTP, c)
+                    kt.set_mode(kt.MODE_QUOTE, c)
             except Exception as e:                                  # the next connect sends mode_now again
                 log(f"mode change not sent ({type(e).__name__}) - it is sent again on the next connect")
         send(_do)
@@ -651,7 +652,7 @@ def run():
                 ltp_set.update(to_ltp)
                 change(ltp=to_ltp)
                 M["movers"] = sorted(movers)
-                event(f"9:30 wider list: {len(to_ltp)} to price-only, {len(keep)} kept in full mode (moved or gapped "
+                event(f"9:30 wider list: {len(to_ltp)} to quote mode, {len(keep)} kept in full mode (moved or gapped "
                       f"{MOVE_PCT:.0f}%+" + (": " + ", ".join(short(k) for k in keep[:8]) + (" ..." if len(keep) > 8 else "")
                                              if keep else "") + ")")
             if switched and ltp_set and time.time() - last_mv >= 5:
@@ -678,7 +679,7 @@ def run():
                 ok = disk_guard(ds)
                 log(f"status: {W.frames:,} frames, {W.packets:,} updates, {len(W.seen)} of {len(subs)} instruments seen, "
                     f"{st['connects']} connects, {st['closes']} closes, {W.bytes / 2**20:,.0f} MB raw, free disk {free_gb():.1f} GB"
-                    + (f", wider list {len(wide_set)} ({len(ltp_set)} price-only, {len(movers)} movers in full)" if wide_set else ""))
+                    + (f", wider list {len(wide_set)} ({len(ltp_set)} in quote mode, {len(movers)} movers in full)" if wide_set else ""))
                 if not ok:
                     break
     finally:

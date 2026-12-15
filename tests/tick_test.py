@@ -201,15 +201,15 @@ def wide_tests():
         ok("money AI names: the one on the wider list needs no Kite call, the other one does",
            "money AI list: 2 names, 1 added to the stream (1 were on it already)" in out and
            sum(x.startswith("ltp ") for x in lg) == 2 and "ltp 1" in lg, (out[-600:], lg[:6]))
-        m930 = re.search(r"9:30 wider list: (\d+) to price-only, (\d+) kept in full mode", out)
-        lt = [x for x in lg if x.startswith("mode ltp")]
+        m930 = re.search(r"9:30 wider list: (\d+) to quote mode, (\d+) kept in full mode", out)
+        lt = [x for x in lg if x.startswith("mode quote")]
         sent_ltp = set(int(v) for v in lt[0].split()[3].split(",")) if lt else set()
-        ok("9:30: the wider list goes price-only except the money AI name and the 3%+ gappers",
+        ok("9:30: the wider list goes to quote mode except the money AI name and the 3%+ gappers",
            m930 and int(m930.group(1)) == len(slow | jump) and int(m930.group(2)) == len(gap) and len(lt) == 1
            and sent_ltp == slow | jump, (m930 and m930.groups(), len(slow | jump), len(gap), lt[:1]))
         up = [x for x in lg if x.startswith("mode full") and lg.index(x) > lg.index(lt[0])] if lt else []
         sent_up = set(int(v) for x in up for v in x.split()[3].split(","))
-        ok("after 9:30 a price-only stock that moves 3%+ goes back to full mode (and only those)",
+        ok("after 9:30 a quote-mode stock that moves 3%+ goes back to full mode (and only those)",
            len(jump) > 0 and sent_up == jump and "to full mode (moved 3%+ from its 9:30 price)" in out,
            (sorted(jump), up, re.findall(r"to full mode.*", out)[:2]))
         M = json.load(open(f"{sai}/data/lab/ticks/2026-12-15/meta.json"))
@@ -224,15 +224,15 @@ def wide_tests():
         lens0 = [len(p) for ms, ps in F if ms < t930 - 3000 for p in ps if int.from_bytes(p[:4], "big") == s1]
         j1 = next(iter(jump))
         lj = [len(p) for ms, ps in F if ms > t930 for p in ps if int.from_bytes(p[:4], "big") == j1]
-        ok("the files: a wider-list stock is 184-byte full updates before 9:30 and 8-byte price updates after; a mover "
-           "goes 8-byte -> 184-byte", lens0 and set(lens0) == {184} and lens and set(lens) == {8} and 8 in lj
+        ok("the files: a wider-list stock is 184-byte full updates before 9:30 and 44-byte quote updates after; a mover "
+           "goes 44-byte -> 184-byte", lens0 and set(lens0) == {184} and lens and set(lens) == {44} and 44 in lj
            and lj[-1] == 184, (set(lens0), set(lens), lj[:3], lj[-3:]))
         clear()
         r2 = run(root, sai, ["run"], "2026-12-15 09:32:00", 6)
         out2 = r2.stdout + r2.stderr
         lg2 = open(fl).read().splitlines()
-        ok("restart after 9:30: modes come back from the meta (movers and money AI names in full, the rest price-only), "
-           "no extra Kite call", f"stream connected (1), {62 - len(slow)} instruments in full mode, {len(slow)} price-only"
+        ok("restart after 9:30: modes come back from the meta (movers and money AI names in full, the rest in quote mode), "
+           "no extra Kite call", f"stream connected (1), {62 - len(slow)} instruments in full mode, {len(slow)} in quote mode"
            in out2 and sum(x.startswith("ltp ") for x in lg2) == 1, (out2[-500:], lg2[:5]))
         st = run(root, sai, ["status", "2026-12-15"], "2026-12-15 15:00:00", 1)
         ok("status: the wider list and the next list", f"wider list: 31 stocks, {len(gap | jump)} put back in full mode"
