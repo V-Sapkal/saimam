@@ -4,10 +4,10 @@ cd /root/sai || exit 1
 H=$(TZ=Asia/Kolkata date +%u%H%M); D=${H:0:1}; M=$((10#${H:1:2}*60+10#${H:3:2}))
 if [ "$D" -le 5 ] && [ "$M" -ge 495 ] && [ "$M" -lt 935 ] && [ -z "$NOW" ]; then echo "NOT NOW - the recorder is working (weekday 8:15-15:35 IST). Nothing changed."; exit 0; fi
 mkdir -p up/ticks
-curl -fsSL --max-time 90 "https://raw.githubusercontent.com/V-Sapkal/saimam/17376bca5dd53f8be4f6abacfe7c6f0e433b377f/tools/tick_rec.py" -o up/ticks/tick_rec.py || { echo "STOP: could not download it from GitHub - nothing changed"; exit 1; }
+curl -fsSL --max-time 90 "https://raw.githubusercontent.com/V-Sapkal/saimam/e5c327b05fb95c02e0267dd7752c23bc4246408d/tools/tick_rec.py" -o up/ticks/tick_rec.py || { echo "STOP: could not download it from GitHub - nothing changed"; exit 1; }
 python3 - <<'PY' || exit 1
 import hashlib, os, py_compile, shutil, time
-n, w = "tick_rec.py", "16454817e750"
+n, w = "tick_rec.py", "7f78dfd0c5e5"
 h = hashlib.sha256(open(f"up/ticks/{n}", "rb").read()).hexdigest()[:12]
 if not h == w:
     raise SystemExit(f"STOP: {n} is not the tested file (sha {h}) - nothing changed")
