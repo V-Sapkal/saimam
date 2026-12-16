@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tick_rec.py v1.2 (2026-12-15) - the second-by-second recorder (Kite's live data stream, read-only).
+"""tick_rec.py v1.2.1 (2026-12-16) - the second-by-second recorder (Kite's live data stream, read-only).
 Records every update Kite streams (about one a second for a busy stock) in FULL mode - price, last trade size, average
 price, volume, waiting buyers / sellers, the 5-level book - for the Nifty 200, NIFTY 50 / NIFTY BANK / INDIA VIX, the
 NIFTY and BANKNIFTY futures and (from 9:09) the money AI's 9:06 list, 9:00-15:31 IST on trading days.
@@ -10,6 +10,7 @@ remade after each day's close): in full mode from 8:59 to 9:30 (pre-open book, t
 then quote mode (price, volume, waiting buyers / sellers, no book: 44-byte updates); a wider-list stock that moved or
 gapped 3%+ by 9:30, or moves 3% from its 9:30 price later, goes back to full mode for the rest of the day (at most 200).
 The money AI's names stay in full mode all day.
+v1.2.1: a list run that finds no volume yet (before the open Kite shows 0 for the new day) keeps the old list.
 Kite's frames are saved exactly as sent, each with its receive time, so nothing is lost:
   data/lab/ticks/<date>/ticks_<HH>.bin.gz   (one gzip file an hour; records: int64 ms, uint32 length, frame)
   data/lab/ticks/<date>/meta.json           (token -> symbol, the wider list, connects / reconnects / mode changes)
@@ -37,7 +38,7 @@ import time
 import zlib
 from datetime import datetime, timedelta, timezone
 
-VERSION = "1.2"
+VERSION = "1.2.1"
 SAI = os.environ.get("SAI", "/root/sai")
 LAB = f"{SAI}/data/lab"
 TDIR = f"{LAB}/ticks"
@@ -412,6 +413,11 @@ def universe(K=None):
                 time.sleep(2)
     if len(Q) < 0.5 * len(keys) or not Q:
         log(f"universe: only {len(Q)} of {len(keys)} quotes - the old list stays")
+        return False
+    vols = [float((q or {}).get("volume") or 0) for q in Q.values()]
+    if sum(v > 0 for v in vols) < 0.2 * len(vols):              # before the open Kite shows 0 volume for the new day
+        log(f"universe: Kite shows no volume yet for {sum(v <= 0 for v in vols):,} of {len(vols):,} shares (before the "
+            "market opens the day's volume is 0) - the old list stays; the recorder remakes it after the close")
         return False
     try:
         old = json.load(open(univ_path()))

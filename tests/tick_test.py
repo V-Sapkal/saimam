@@ -243,6 +243,10 @@ def wide_tests():
         ok("after 15:31 the recorder remakes tomorrow's list (average: 70% old days, 30% today)",
            r3.returncode == 0 and "universe: 33 stocks" in r3.stdout and U3["day"] == "2026-12-15"
            and U3["ew"]["W00"][0] == 1150000 and U3["made"].startswith("2026-12-15 15:3"), (r3.stdout[-400:], U3.get("ew", {}).get("W00")))
+        u6 = run(root, sai, ["universe"], "2026-12-16 08:13:00", 1, {"FAKE_VOL_MULT": "0"})
+        U6 = json.load(open(f"{sai}/data/lab/ticks/universe.json"))
+        ok("a morning run (Kite shows 0 volume before the open) keeps the old list",
+           u6.returncode == 1 and "Kite shows no volume yet" in u6.stdout and U6 == U3, u6.stdout[-300:])
         u5 = run(root, sai, ["universe"], "2026-12-15 16:30:00", 1, {"FAKE_QUOTE_FAIL": "1"})
         U5 = json.load(open(f"{sai}/data/lab/ticks/universe.json"))
         ok("Kite quotes failing: the old list stays, nothing secret in the log",
