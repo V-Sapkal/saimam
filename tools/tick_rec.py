@@ -10,7 +10,8 @@ remade after each day's close): in full mode from 8:59 to 9:30 (pre-open book, t
 then quote mode (price, volume, waiting buyers / sellers, no book: 44-byte updates); a wider-list stock that moved or
 gapped 3%+ by 9:30, or moves 3% from its 9:30 price later, goes back to full mode for the rest of the day (at most 200).
 The money AI's names stay in full mode all day.
-v1.2.1: a list run that finds no volume yet (before the open Kite shows 0 for the new day) keeps the old list.
+v1.2.1: a list run that finds no volume yet (before the open Kite shows 0 for the new day) keeps the old list;
+the stock futures go to quote mode at 9:30 too (they were most of a day's 644 MB on 16 Dec).
 Kite's frames are saved exactly as sent, each with its receive time, so nothing is lost:
   data/lab/ticks/<date>/ticks_<HH>.bin.gz   (one gzip file an hour; records: int64 ms, uint32 length, frame)
   data/lab/ticks/<date>/meta.json           (token -> symbol, the wider list, connects / reconnects / mode changes)
@@ -507,6 +508,7 @@ def run():
         M["tokens"].setdefault(k, v)
     M["events"] = (old.get("events") or [])[-200:]
     wide_set = set(wide)
+    fut_set = {k for k, v in toks.items() if str(v).startswith("NFO:") and not str(v).startswith(("NFO:NIFTY", "NFO:BANKNIFTY"))}
     money_toks = set(int(x) for x in (old.get("money") or []))
     movers = set(int(x) for x in (old.get("movers") or [])) & wide_set
     M["wide"], M["money"], M["movers"] = sorted(wide_set), sorted(money_toks), sorted(movers)
@@ -532,7 +534,7 @@ def run():
     subs = set(int(x) for x in M["tokens"])
     kt = KiteTicker(K.api_key, K.access_token, reconnect=True, reconnect_max_tries=300, reconnect_max_delay=30)
     switched = now() >= at(now(), 9, 30)                            # started after 9:30: the wider list starts in quote mode
-    slow = (wide_set - money_toks - movers) if switched else set()
+    slow = ((wide_set - money_toks - movers) | fut_set) if switched else set()   # stock futures: quote mode after 9:30
     mode_now = {k: ("quote" if k in slow else "full") for k in subs}  # what Kite was asked for (both threads: mlk)
     ltp_set, ref = set(slow), {}
     mlk = threading.Lock()
@@ -644,7 +646,7 @@ def run():
                 if ml:
                     event(f"money AI list: {len(ml)} names, {len(add)} added to the stream" +
                           (f" ({len(have)} were on it already)" if have else ""))
-            if wide_set and not switched and t >= at(t, 9, 30):
+            if (wide_set or fut_set) and not switched and t >= at(t, 9, 30):
                 switched = True
                 keep = []
                 for k in wide_set - money_toks:
@@ -658,16 +660,17 @@ def run():
                 for k in to_ltp:
                     ref[k] = W.last.get(k)
                 ltp_set.update(to_ltp)
-                change(ltp=to_ltp)
+                ltp_set.update(fut_set)
+                change(ltp=to_ltp + sorted(fut_set))
                 with mlock:
                     M["movers"] = sorted(movers)
                 event(f"9:30 wider list: {len(to_ltp)} to quote mode, {len(keep)} kept in full mode (moved or gapped "
                       f"{MOVE_PCT:.0f}%+" + (": " + ", ".join(short(k) for k in keep[:8]) + (" ..." if len(keep) > 8 else "")
-                                             if keep else "") + ")")
+                                             if keep else "") + f"); {len(fut_set)} stock futures to quote mode")
             if switched and ltp_set and time.time() - last_mv >= 5:
                 last_mv = time.time()
                 ups = []
-                for k in sorted(ltp_set):
+                for k in sorted(ltp_set - fut_set):                     # stock futures stay in quote mode
                     l0, r0 = W.last.get(k), ref.get(k)
                     if not l0:
                         continue
