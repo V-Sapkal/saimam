@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import tick_rec as T
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+CPS = (9 * 3600 + 16 * 60, 9 * 3600 + 20 * 60, 9 * 3600 + 30 * 60, 10 * 3600, 11 * 3600, 14 * 3600)
 
 
 def sec(ms):
@@ -21,8 +22,9 @@ def collect(D, upto=14 * 3600 + 5):
     tok = {int(k): v for k, v in meta["tokens"].items()}
     pre = collections.defaultdict(list)      # tok -> [(s, o, vol, tbq, tsq)] 9:00-9:09:30
     post = {}                                # tok -> first snapshot 9:09:30-9:14:59 (dict)
-    px = collections.defaultdict(list)       # tok -> [(s, ltp)] from 9:15:00
+    px = collections.defaultdict(list)       # tok -> [(checkpoint s, last price)] (light: 6 checkpoints, not every tick)
     first_open = {}
+    latest, cps, ci = {}, list(CPS), 0
     for h in ("08", "09", "10", "11", "12", "13", "14"):
         fn = os.path.join(D, f"ticks_{h}.bin.gz")
         if not os.path.exists(fn):
@@ -41,9 +43,17 @@ def collect(D, upto=14 * 3600 + 5):
                 elif 9 * 3600 + 9 * 60 + 30 <= s < 9 * 3600 + 15 * 60 and k not in post and "bids" in d:
                     post[k] = d
                 elif s >= 9 * 3600 + 15 * 60:
-                    px[k].append((s, d["ltp"]))
+                    while ci < len(cps) and s > cps[ci]:              # time passed a checkpoint: keep the last prices
+                        for kk, v in latest.items():
+                            px[kk].append((cps[ci], v))
+                        ci += 1
+                    latest[k] = d["ltp"]
                     if k not in first_open and d.get("o"):
                         first_open[k] = d["o"]
+    while ci < len(cps):                                             # checkpoints after the last update read
+        for kk, v in latest.items():
+            px[kk].append((cps[ci], v))
+        ci += 1
     return tok, pre, post, px, first_open
 
 
