@@ -50,6 +50,10 @@ def day_rows(D):
                 if s < S915:
                     if "o" in d and d.get("o") and s >= 9 * 3600 and s < 9 * 3600 + 8 * 60:
                         e = iep.setdefault(k, {})
+                        for mark, lim in ((902, 9 * 3600 + 120), (903, 9 * 3600 + 180), (904, 9 * 3600 + 240), (9063, 9 * 3600 + 390),
+                                          (90715, 9 * 3600 + 435), (90730, 9 * 3600 + 450)):
+                            if s <= lim:
+                                e[mark] = d["o"]
                         if s <= S905:
                             e[905] = d["o"]
                         if s <= S906:
@@ -91,6 +95,13 @@ def day_rows(D):
                          open=opened[k], gap906=(e[906] / c - 1) * 100, gap_open=(opened[k] / c - 1) * 100,
                          chg_cancel=(e.get(9065, e[906]) / e[906] - 1) * 100,
                          chg_905_9065=(e.get(9065, e[906]) / e[905] - 1) * 100 if e.get(905) else np.nan,
+                         chg_902_9065=(e.get(9065, e[906]) / e[902] - 1) * 100 if e.get(902) else np.nan,
+                         chg_903_9065=(e.get(9065, e[906]) / e[903] - 1) * 100 if e.get(903) else np.nan,
+                         chg_904_9065=(e.get(9065, e[906]) / e[904] - 1) * 100 if e.get(904) else np.nan,
+                         auction_vs_9065=(opened[k] / e.get(9065, e[906]) - 1) * 100,
+                         chg_905_90715=(e.get(90715, e[906]) / e[905] - 1) * 100 if e.get(905) else np.nan,
+                         chg_905_90730=(e.get(90730, e[906]) / e[905] - 1) * 100 if e.get(905) else np.nan,
+                         chg_9065_90730=(e.get(90730, e[906]) / e.get(9065, e[906]) - 1) * 100,
                          trade=res - COST, how=how))
     return rows
 
